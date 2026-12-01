@@ -34,6 +34,10 @@ class Brand {
 
   /// Успешный статус (заказ выдан).
   static const success = Color(0xFF1F9D55);
+
+  /// Сторонние сервисы (доставка): свой цвет, чтобы не путать с товарами магазина.
+  static const delivery = Color(0xFFC2410C);
+  static const deliveryBg = Color(0xFFFFEDD5);
 }
 
 ThemeData buildTheme() {

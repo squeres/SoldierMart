@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/assistant.dart';
+import '../models/partner.dart';
 import '../models/product.dart';
 import 'face_verifier.dart';
 
@@ -73,15 +73,18 @@ class FaceResponse {
   final Set<String> favorites;
 }
 
-enum OrderFailure { insufficientFunds, outOfStock, network, sessionExpired, other }
+enum OrderFailure { insufficientFunds, outOfStock, belowMinimum, unavailable, network, sessionExpired, other }
 
 class OrderResponse {
-  const OrderResponse({this.code, this.balance = 0, this.failure});
+  const OrderResponse({this.code, this.balance = 0, this.failure, this.eta});
 
   /// Код выдачи заказа (только при успехе).
   final String? code;
   final int balance;
   final OrderFailure? failure;
+
+  /// Для заказа у партнёра: когда примерно привезут.
+  final DateTime? eta;
 
   bool get ok => failure == null && code != null;
 }
@@ -107,6 +110,12 @@ abstract class Backend {
   Future<void> setFavorite(String productId, bool value);
   Future<OrderResponse> placeOrder(List<CartLine> lines, String requestId);
   Future<List<OrderRecord>> orders();
+
+  /// Сторонние сервисы и их меню (доставка еды).
+  Future<List<Partner>> partners();
+
+  /// Заказ у партнёра. Деньги списывает сервер, заказ партнёру отправляет тоже он.
+  Future<OrderResponse> placePartnerOrder(String partnerId, List<PartnerLine> lines, String requestId);
   Future<AssistantReply> assistant(String message, String lang);
   Future<void> logout();
 }
@@ -298,6 +307,48 @@ class ApiClient implements Backend {
     if (r.statusCode != 200) throw ApiException(r.statusCode);
     final list = (_json(r)['orders'] as List).cast<Map<String, dynamic>>();
     return list.map(OrderRecord.fromJson).toList();
+  }
+
+  @override
+  Future<List<Partner>> partners() async {
+    final r = await _send('GET', '/api/partners', auth: true);
+    if (r.statusCode != 200) throw ApiException(r.statusCode);
+    final list = (_json(r)['partners'] as List).cast<Map<String, dynamic>>();
+    return list.map(Partner.fromJson).toList();
+  }
+
+  @override
+  Future<OrderResponse> placePartnerOrder(String partnerId, List<PartnerLine> lines, String requestId) async {
+    try {
+      final r = await _send('POST', '/api/partner-orders', auth: true, body: {
+        'partnerId': partnerId,
+        'requestId': requestId,
+        'items': [
+          for (final l in lines) {'itemId': l.item.id, 'qty': l.qty},
+        ],
+      });
+      final j = _json(r);
+      if (r.statusCode == 200 || r.statusCode == 201) {
+        final order = j['order'];
+        final code = order is Map<String, dynamic> ? order['code'] : null;
+        if (code is! String) return const OrderResponse(failure: OrderFailure.other);
+        final eta = DateTime.tryParse((order as Map<String, dynamic>)['partnerEta'] as String? ?? '');
+        return OrderResponse(code: code, balance: _int(j['balance']) ?? 0, eta: eta?.toLocal());
+      }
+      if (r.statusCode == 401) return const OrderResponse(failure: OrderFailure.sessionExpired);
+      return OrderResponse(
+        failure: switch (j['error']) {
+          'insufficient_funds' => OrderFailure.insufficientFunds,
+          'below_min_order' => OrderFailure.belowMinimum,
+          'unknown_partner' || 'unknown_item' => OrderFailure.unavailable,
+          _ => OrderFailure.other,
+        },
+      );
+    } on ApiException {
+      return const OrderResponse(failure: OrderFailure.network);
+    } catch (_) {
+      return const OrderResponse(failure: OrderFailure.other);
+    }
   }
 
   @override

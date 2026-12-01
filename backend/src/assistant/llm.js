@@ -111,5 +111,27 @@ export function createOllama({
       const j = await res.json();
       return parseModelAnswer(j?.message?.content);
     },
+
+    /** Обычный текстовый ответ (для помощника дежурного): системная инструкция и вопрос. */
+    async complete({ system, message }) {
+      const res = await fetchImpl(`${url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model,
+          stream: false,
+          options: { temperature: 0.2, num_predict: 300 },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: message },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`ollama ${res.status}`);
+      const j = await res.json();
+      const text = String(j?.message?.content ?? '').replace(/\s+/g, ' ').trim();
+      return text ? text.slice(0, 800) : null;
+    },
   };
 }

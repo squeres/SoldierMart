@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:soldiermart/models/assistant.dart';
+import 'package:soldiermart/models/partner.dart';
 import 'package:soldiermart/models/product.dart';
 import 'package:soldiermart/services/api_client.dart';
 import 'package:soldiermart/services/face_verifier.dart';
@@ -75,6 +76,23 @@ class FakeBackend implements Backend {
   Future<List<OrderRecord>> orders() async {
     if (ordersError != null) throw ordersError!;
     return ordersResult;
+  }
+
+  List<Partner> partnersResult = const [];
+  Object? partnersError;
+  OrderResponse partnerOrderResult = const OrderResponse(code: '654321', balance: 500);
+  final partnerOrders = <String>[];
+
+  @override
+  Future<List<Partner>> partners() async {
+    if (partnersError != null) throw partnersError!;
+    return partnersResult;
+  }
+
+  @override
+  Future<OrderResponse> placePartnerOrder(String partnerId, List<PartnerLine> lines, String requestId) async {
+    partnerOrders.add('$partnerId|$requestId|${lines.map((l) => '${l.item.id}x${l.qty}').join(',')}');
+    return partnerOrderResult;
   }
 
   @override

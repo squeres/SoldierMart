@@ -10,6 +10,13 @@ import { seedDatabase } from './seed.js';
 import { toKey } from './secret.js';
 import { CATEGORIES, ICONS } from './catalog-meta.js';
 import { createAssistant } from './assistant/index.js';
+import { createWarehouse, SETTINGS } from './warehouse.js';
+import { createAutoReceipts } from './autoreceipt.js';
+import { createAnalytics, PERIODS } from './analytics.js';
+import { createInsights } from './insights.js';
+import { createAdminAssistant } from './admin-assistant.js';
+import { isValidTimeZone } from './tz.js';
+import { createPartners, PARTNER_STATUS_RU } from './partners.js';
 import { DemoFaceVerifier } from './face.js';
 
 const DEFAULTS = {
@@ -41,6 +48,18 @@ const DEFAULTS = {
   assistantLlm: null,
   /** Добавить демо-пользователей в пустую базу (в боевой базе должно быть false). */
   seedDemoUsers: true,
+  /** Часовой пояс магазина: «сегодня», «по средам в 7–9 ч» считаются по нему. */
+  timeZone: 'Asia/Almaty',
+  /** Часы для тестов: () => Date. */
+  now: null,
+  /** Как часто автоматика склада пересчитывает расписания и готовит приёмки (0 — только по запросу). */
+  automationIntervalMs: 5 * 60_000,
+  /** Как часто проверять сторонние заказы: повтор отправки партнёру, демо-доставка (0 — только по запросу). */
+  partnerIntervalMs: 20_000,
+  /** Внешний адрес сервера (для callbackUrl партнёрам), например https://shop.unit.kz */
+  publicUrl: null,
+  /** Для тестов: своя функция fetch для запросов к партнёрам. */
+  partnerFetch: null,
 };
 
 const CORS_BASE = {
@@ -72,6 +91,22 @@ const REPO_STATUS = {
   product_in_active_orders: 409,
   invalid_value: 400,
   nothing_to_update: 400,
+  unknown_receipt: 404,
+  receipt_not_draft: 409,
+  empty_receipt: 400,
+  unknown_setting: 400,
+  invalid_setting: 400,
+  unknown_partner: 404,
+  partner_exists: 409,
+  partner_has_active_orders: 409,
+  unknown_item: 400,
+  item_exists: 409,
+  below_min_order: 409,
+  partner_not_arrived: 409,
+  status_backwards: 409,
+  invalid_status: 400,
+  invalid_input: 400,
+  forbidden: 403,
 };
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest();
@@ -97,6 +132,37 @@ export async function createApp(options = {}) {
     throw e;
   }
 
+  if (!isValidTimeZone(cfg.timeZone)) {
+    if (ownsDb) await db.close();
+    throw new Error(`Неизвестный часовой пояс: ${cfg.timeZone}`);
+  }
+  const now = cfg.now ?? (() => new Date());
+  const clock = { now, timeZone: cfg.timeZone };
+  const warehouse = createWarehouse(db, clock);
+  const auto = createAutoReceipts(db, warehouse, clock);
+  const analytics = createAnalytics(db, clock);
+  const partners = createPartners(db, repo, {
+    secretKey: toKey(cfg.secretKey),
+    now,
+    fetchImpl: cfg.partnerFetch ?? fetch,
+    publicUrl: cfg.publicUrl,
+    audit: (...a) => audit(...a),
+  });
+  const insights = createInsights({ db, analytics, warehouse, auto, partners, now });
+
+  /** Автоматика склада: пересчитать расписания, закрыть старые и подготовить новые автоприёмки. */
+  const runAutomation = () =>
+    auto.tick().catch((e) => {
+      console.error('Автоматика склада:', e?.message ?? e);
+      return null;
+    });
+  /** Сторонние заказы: повторная отправка партнёру, движение демо-доставки. */
+  const runPartners = () =>
+    partners.tick().catch((e) => {
+      console.error('Сторонние заказы:', e?.message ?? e);
+    });
+  await runAutomation();
+
   const hits = new Map(); // ip -> { count, resetAt }
   const assistantHits = new Map(); // токен сеанса -> { count, resetAt }
   let llmInFlight = 0;
@@ -112,9 +178,20 @@ export async function createApp(options = {}) {
             llmInFlight--;
           }
         },
+        async complete(args) {
+          if (!cfg.assistantLlm.complete || llmInFlight >= 2) throw new Error('llm busy');
+          llmInFlight++;
+          try {
+            return await cfg.assistantLlm.complete(args);
+          } finally {
+            llmInFlight--;
+          }
+        },
       }
     : null;
   const assistant = createAssistant({ llm });
+  const adminAssistant = createAdminAssistant({ analytics, warehouse, auto, insights, partners, llm });
+  let adminAssistantHits = { count: 0, resetAt: 0 };
   let faceInFlight = 0; // сколько проверок лица сейчас в работе или в очереди на этом сервере
 
   // ---------- вспомогательное ----------
@@ -153,6 +230,7 @@ export async function createApp(options = {}) {
       ...(res.cors ?? {}),
     });
     res.end(body === undefined ? '' : JSON.stringify(body));
+    return true;
   }
 
   function readJson(req, limit) {
@@ -180,6 +258,23 @@ export async function createApp(options = {}) {
           reject(new HttpError(400, 'invalid_json'));
         }
       });
+      req.on('error', reject);
+    });
+  }
+
+  /** Тело запроса как есть (нужно для проверки подписи вебхука). */
+  function readRaw(req, limit) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > limit) {
+          chunks.length = 0;
+          reject(new HttpError(413, 'payload_too_large'));
+        } else chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
       req.on('error', reject);
     });
   }
@@ -233,9 +328,18 @@ export async function createApp(options = {}) {
     createdAt: o.createdAt,
     ...(o.pickedUpAt ? { pickedUpAt: o.pickedUpAt } : {}),
     ...(o.cancelledAt ? { cancelledAt: o.cancelledAt } : {}),
+    kind: o.kind ?? 'shop',
+    ...(o.kind === 'partner'
+      ? { partnerName: o.partnerName, partnerStatus: o.partnerStatus, partnerEta: o.partnerEta }
+      : {}),
     items: o.items,
   });
-  const adminOrder = (o) => ({ ...publicOrder(o), iin: maskIin(o.iin), name: o.userName });
+  const adminOrder = (o) => ({
+    ...publicOrder(o),
+    iin: maskIin(o.iin),
+    name: o.userName,
+    ...(o.kind === 'partner' ? { commission: o.commission, payable: o.payable, partnerError: o.partnerError, partnerId: o.partnerId } : {}),
+  });
 
   /** Ошибки слоя данных -> HTTP. `overrides` меняет статус для отдельных кодов. */
   async function guard(fn, overrides = {}) {
@@ -284,9 +388,136 @@ export async function createApp(options = {}) {
       if (typeof body.active !== 'boolean') throw bad('active');
       out.active = body.active;
     }
+    if (body.cost !== undefined) {
+      // Закупочная цена: число или null (неизвестна).
+      if (body.cost !== null && (!Number.isInteger(body.cost) || body.cost < 0 || body.cost > 10_000_000)) throw bad('cost');
+      out.cost = body.cost;
+    }
+    if (body.minStock !== undefined) {
+      if (!Number.isInteger(body.minStock) || body.minStock < 0 || body.minStock > 1_000_000) throw bad('minStock');
+      out.minStock = body.minStock;
+    }
     if (create && body.id !== undefined) {
       if (typeof body.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(body.id)) throw bad('id');
       out.id = body.id;
+    }
+    return out;
+  }
+
+  /** Проверка партнёра (стороннего сервиса). */
+  function parsePartner(body, { create }) {
+    const bad = (field) => new HttpError(400, 'invalid_partner', { field });
+    const out = {};
+    const str = (k, max, { required = false, min = 0 } = {}) => {
+      if (body[k] === undefined && !(create && required)) return;
+      const v = typeof body[k] === 'string' ? body[k].trim() : null;
+      if (v === null || v.length < (required ? Math.max(1, min) : min) || v.length > max) throw bad(k);
+      out[k] = v;
+    };
+    if (create) {
+      if (typeof body.id !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(body.id)) throw bad('id');
+      out.id = body.id;
+    }
+    str('name', 80, { required: true });
+    str('description', 300);
+    str('deliveryNote', 300);
+    if (body.active !== undefined) {
+      if (typeof body.active !== 'boolean') throw bad('active');
+      out.active = body.active;
+    }
+    if (body.commissionPercent !== undefined) {
+      const v = body.commissionPercent;
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100 || Math.round(v * 100) !== v * 100) throw bad('commissionPercent');
+      out.commissionPercent = v;
+    }
+    if (body.integration !== undefined) {
+      if (!['manual', 'api', 'mock'].includes(body.integration)) throw bad('integration');
+      out.integration = body.integration;
+    }
+    if (body.apiUrl !== undefined) {
+      const v = typeof body.apiUrl === 'string' ? body.apiUrl.trim() : null;
+      if (v === null || v.length > 300 || (v && !/^https?:\/\/[^\s]+$/i.test(v))) throw bad('apiUrl');
+      out.apiUrl = v;
+    }
+    for (const k of ['apiKey', 'webhookSecret']) {
+      if (body[k] === undefined) continue;
+      const v = typeof body[k] === 'string' ? body[k].trim() : null;
+      // секрет подписи короче 16 символов слишком легко подобрать
+      if (v === null || v.length > 500 || (k === 'webhookSecret' && v && v.length < 16)) throw bad(k);
+      out[k] = v;
+    }
+    for (const [k, lo, hi] of [['etaMinutes', 1, 600], ['minOrder', 0, 1_000_000]]) {
+      if (body[k] === undefined) continue;
+      if (!Number.isInteger(body[k]) || body[k] < lo || body[k] > hi) throw bad(k);
+      out[k] = body[k];
+    }
+    return out;
+  }
+
+  /** Проверка позиции меню партнёра. */
+  function parsePartnerItem(body, { create }) {
+    const bad = (field) => new HttpError(400, 'invalid_item', { field });
+    const out = {};
+    if (create && body.id !== undefined) {
+      if (typeof body.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(body.id)) throw bad('id');
+      out.id = body.id;
+    }
+    for (const [k, max, req] of [['nameRu', 120, true], ['nameKk', 120, false], ['description', 300, false], ['extId', 100, false]]) {
+      if (body[k] === undefined && !(create && req)) continue;
+      const v = typeof body[k] === 'string' ? body[k].trim() : null;
+      if (v === null || (req && !v) || v.length > max) throw bad(k);
+      out[k] = v;
+    }
+    if (create && !out.nameKk) out.nameKk = out.nameRu;
+    if (body.price !== undefined || create) {
+      if (!Number.isInteger(body.price) || body.price < 1 || body.price > 1_000_000) throw bad('price');
+      out.price = body.price;
+    }
+    if (body.icon !== undefined || create) {
+      const icon = body.icon ?? 'fastfood';
+      if (!ICONS.includes(icon)) throw bad('icon');
+      out.icon = icon;
+    }
+    if (body.active !== undefined) {
+      if (typeof body.active !== 'boolean') throw bad('active');
+      out.active = body.active;
+    }
+    return out;
+  }
+
+  /** Проверка приёмки. Для черновика из правки поля необязательны. */
+  function parseReceipt(body, { partial = false } = {}) {
+    const bad = (field) => new HttpError(400, 'invalid_receipt', { field });
+    const out = {};
+    if (body.supplier !== undefined || !partial) {
+      const v = body.supplier ?? '';
+      if (typeof v !== 'string' || v.trim().length > 120) throw bad('supplier');
+      out.supplier = v.trim();
+    }
+    if (body.note !== undefined) {
+      if (typeof body.note !== 'string' || body.note.length > 500) throw bad('note');
+      out.note = body.note.trim();
+    }
+    if (body.receivedAt !== undefined && body.receivedAt !== null) {
+      const d = new Date(body.receivedAt);
+      // Приёмка «из будущего» больше чем на сутки — почти наверняка ошибка в дате.
+      if (typeof body.receivedAt !== 'string' || Number.isNaN(d.getTime()) || d.getTime() > now().getTime() + 86400000) {
+        throw bad('receivedAt');
+      }
+      out.receivedAt = d;
+    }
+    if (body.items !== undefined || !partial) {
+      const items = body.items;
+      if (!Array.isArray(items) || items.length < 1 || items.length > 100) throw bad('items');
+      out.items = items.map((it, i) => {
+        const f = (name) => bad(`items[${i}].${name}`);
+        if (!it || typeof it.productId !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(it.productId)) throw f('productId');
+        if (!Number.isInteger(it.qty) || it.qty < 1 || it.qty > 100_000) throw f('qty');
+        if (!Number.isInteger(it.cost) || it.cost < 0 || it.cost > 10_000_000) throw f('cost');
+        const np = it.newPrice ?? null;
+        if (np !== null && (!Number.isInteger(np) || np < 0 || np > 10_000_000)) throw f('newPrice');
+        return { productId: it.productId, qty: it.qty, cost: it.cost, newPrice: np };
+      });
     }
     return out;
   }
@@ -478,11 +709,241 @@ export async function createApp(options = {}) {
     return { order: publicOrder(r.order), balance: r.balance, replay: r.replay };
   }
 
+  // ---------- склад, аналитика, подсказки ----------
+
+  /** Маршруты /admin/* для склада и аналитики. Возвращает undefined, если путь не их. */
+  async function routeWarehouse(req, res, url, p, m) {
+    const settings = () => warehouse.getSettings();
+
+    // ---- сторонние сервисы ----
+    if (m === 'GET' && p === '/admin/partners') {
+      return send(res, 200, { partners: await partners.list({ admin: true }), icons: ICONS, statuses: PARTNER_STATUS_RU });
+    }
+    if (m === 'POST' && p === '/admin/partners') {
+      const input = parsePartner(await readJson(req, 16 * 1024), { create: true });
+      const partner = await guard(() => partners.savePartner(input));
+      audit('partner_created', null, { id: partner.id });
+      return send(res, 201, { partner });
+    }
+    const pm = /^\/admin\/partners\/([a-z0-9_-]{1,32})(?:\/items(?:\/([A-Za-z0-9_-]{1,40}))?)?$/.exec(p);
+    if (pm) {
+      const [, pid, itemId] = pm;
+      const isItems = p.includes('/items');
+      if (!isItems && m === 'PUT') {
+        const input = parsePartner(await readJson(req, 16 * 1024), { create: false });
+        const partner = await guard(() => partners.savePartner(input, pid));
+        audit('partner_updated', null, { id: pid, fields: Object.keys(input).filter((k) => !/key|secret/i.test(k)) });
+        return send(res, 200, { partner });
+      }
+      if (!isItems && m === 'DELETE') {
+        await guard(() => partners.deletePartner(pid));
+        audit('partner_deleted', null, { id: pid });
+        return send(res, 200, { ok: true });
+      }
+      if (isItems && !itemId && m === 'POST') {
+        const input = parsePartnerItem(await readJson(req, 8192), { create: true });
+        const item = await guard(() => partners.saveItem(pid, input));
+        return send(res, 201, { item });
+      }
+      if (isItems && itemId && m === 'PUT') {
+        const input = parsePartnerItem(await readJson(req, 8192), { create: false });
+        const item = await guard(() => partners.saveItem(pid, input, itemId), { unknown_item: 404 });
+        return send(res, 200, { item });
+      }
+      if (isItems && itemId && m === 'DELETE') {
+        await guard(() => partners.deleteItem(pid, itemId), { unknown_item: 404 });
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (m === 'GET' && p === '/admin/partner-orders') {
+      await runPartners();
+      return send(res, 200, { orders: await partners.activeOrders(), statuses: PARTNER_STATUS_RU });
+    }
+    if (m === 'GET' && p === '/admin/partner-report') {
+      const period = url.searchParams.get('period') ?? '30d';
+      if (!PERIODS[period]) throw new HttpError(400, 'invalid_period');
+      const rg = analytics.range(period);
+      return send(res, 200, { period, label: rg.label, ...(await partners.report(rg.from, rg.to)) });
+    }
+    const po = /^\/admin\/orders\/([0-9a-f-]{36})\/(partner-status|partner-send)$/i.exec(p);
+    if (po && m === 'POST') {
+      if (po[2] === 'partner-send') {
+        await guard(() => partners.dispatch(po[1]), { unknown_order: 404 });
+      } else {
+        const { status } = await readJson(req, 4096);
+        if (!['accepted', 'cooking', 'on_way', 'arrived', 'rejected'].includes(status)) throw new HttpError(400, 'invalid_status');
+        await guard(() => partners.setStatus(po[1], status, { source: 'admin' }), { unknown_order: 404 });
+      }
+      const [order] = (await repo.listOrders({ status: 'all', kind: 'partner', limit: 500 })).filter((o) => o.id === po[1]);
+      return send(res, 200, { order: order ? adminOrder(order) : null });
+    }
+
+    if (m === 'GET' && p === '/admin/dashboard') {
+      await runAutomation();
+      const [today, week, tips, deliveries, drafts] = await Promise.all([
+        analytics.todayTotals(),
+        analytics.weekCompare(),
+        insights.build(),
+        auto.upcoming(3),
+        warehouse.listReceipts({ status: 'draft', limit: 20 }),
+      ]);
+      const daily = await analytics.daily(analytics.range('30d'));
+      const wk = analytics.range('7d');
+      const [partnerWeek, partnerActive] = await Promise.all([partners.report(wk.from, wk.to), partners.activeOrders()]);
+      return send(res, 200, {
+        today, week, insights: tips, deliveries, drafts, daily, timeZone: cfg.timeZone,
+        partners: { week: partnerWeek.totals, active: partnerActive.length },
+      });
+    }
+    if (m === 'GET' && p === '/admin/analytics') {
+      const period = url.searchParams.get('period') ?? '30d';
+      if (!PERIODS[period]) throw new HttpError(400, 'invalid_period');
+      const rg = analytics.range(period);
+      const [ov, partnerReport] = await Promise.all([analytics.overview(period, await settings()), partners.report(rg.from, rg.to)]);
+      return send(res, 200, { ...ov, partners: partnerReport });
+    }
+    if (m === 'GET' && p === '/admin/insights') {
+      await runAutomation();
+      return send(res, 200, { insights: await insights.build() });
+    }
+    if (m === 'POST' && p === '/admin/assistant') {
+      const { message } = await readJson(req, 4096);
+      const text = typeof message === 'string' ? message.trim() : '';
+      if (text.length < 1 || text.length > 500) throw new HttpError(400, 'invalid_input');
+      const t = Date.now();
+      if (adminAssistantHits.resetAt <= t) adminAssistantHits = { count: 0, resetAt: t + 60_000 };
+      if (++adminAssistantHits.count > 60) throw new HttpError(429, 'too_many_requests');
+      return send(res, 200, await adminAssistant.answer(text));
+    }
+
+    // приёмки
+    if (m === 'GET' && p === '/admin/receipts') {
+      await runAutomation();
+      const status = url.searchParams.get('status');
+      if (status && !['draft', 'posted', 'cancelled', 'expired'].includes(status)) throw new HttpError(400, 'invalid_status');
+      const [receipts, suppliers] = await Promise.all([warehouse.listReceipts({ status }), warehouse.listSuppliers()]);
+      return send(res, 200, { receipts, suppliers });
+    }
+    if (m === 'POST' && p === '/admin/receipts') {
+      const body = await readJson(req, 64 * 1024);
+      const input = parseReceipt(body);
+      let { receipt } = await guard(() => warehouse.createReceipt(input), { unknown_product: 400 });
+      audit('receipt_created', null, { id: receipt.id, items: receipt.items.length });
+      if (body.post === true) {
+        ({ receipt } = await guard(() => warehouse.postReceipt(receipt.id)));
+        audit('receipt_posted', null, { id: receipt.id, total: receipt.totalCost });
+        await runAutomation();
+      }
+      return send(res, 201, { receipt });
+    }
+    const rc = /^\/admin\/receipts\/([0-9a-f-]{36})(\/post|\/cancel)?$/i.exec(p);
+    if (rc) {
+      const id = rc[1];
+      if (!rc[2] && m === 'GET') return send(res, 200, { receipt: await guard(() => warehouse.getReceipt(id)) });
+      if (!rc[2] && m === 'PUT') {
+        const input = parseReceipt(await readJson(req, 64 * 1024), { partial: true });
+        const receipt = await guard(() => warehouse.updateReceipt(id, input), { unknown_product: 400 });
+        return send(res, 200, { receipt });
+      }
+      if (rc[2] === '/post' && m === 'POST') {
+        const { receipt } = await guard(() => warehouse.postReceipt(id));
+        audit('receipt_posted', null, { id, total: receipt.totalCost });
+        const result = await runAutomation(); // приёмка могла дать новое расписание
+        return send(res, 200, { receipt, newPatterns: result?.activated ?? [] });
+      }
+      if (rc[2] === '/cancel' && m === 'POST') {
+        const receipt = await guard(() => warehouse.cancelReceipt(id));
+        audit('receipt_cancelled', null, { id });
+        return send(res, 200, { receipt });
+      }
+    }
+
+    // расписания поставок
+    if (m === 'GET' && p === '/admin/receipt-patterns') {
+      await runAutomation();
+      return send(res, 200, { patterns: await auto.listPatterns(), settings: await settings() });
+    }
+    const rp = /^\/admin\/receipt-patterns\/(\d{1,9})$/.exec(p);
+    if (rp && m === 'POST') {
+      const { status } = await readJson(req, 4096);
+      if (!['active', 'dismissed'].includes(status)) throw new HttpError(400, 'invalid_status');
+      if (!(await auto.setPatternStatus(Number(rp[1]), status))) throw new HttpError(404, 'unknown_pattern');
+      audit('pattern_status', null, { id: Number(rp[1]), status });
+      if (status === 'active') await runAutomation();
+      return send(res, 200, { patterns: await auto.listPatterns() });
+    }
+    if (m === 'GET' && p === '/admin/expected') {
+      await runAutomation();
+      const days = Math.min(14, Math.max(1, Number(url.searchParams.get('days')) || 7));
+      return send(res, 200, { deliveries: await auto.upcoming(days) });
+    }
+
+    // дозаказ
+    if (m === 'GET' && p === '/admin/reorder') {
+      return send(res, 200, { items: await warehouse.reorderSuggestions(await settings()) });
+    }
+    if (m === 'POST' && p === '/admin/reorder/receipts') {
+      const receipts = await warehouse.createReorderReceipts(await settings());
+      audit('reorder_created', null, { receipts: receipts.length });
+      return send(res, 201, { receipts });
+    }
+
+    // журналы
+    if (m === 'GET' && p === '/admin/movements') {
+      const productId = url.searchParams.get('productId');
+      if (productId !== null && !/^[A-Za-z0-9_-]{1,32}$/.test(productId)) throw new HttpError(400, 'invalid_input');
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+      return send(res, 200, { movements: await warehouse.listMovements({ productId, limit }) });
+    }
+    if (m === 'GET' && p === '/admin/price-history') {
+      const productId = url.searchParams.get('productId') ?? '';
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(productId)) throw new HttpError(400, 'invalid_input');
+      return send(res, 200, { history: await warehouse.priceHistory(productId) });
+    }
+
+    // цены по наценке
+    if (m === 'GET' && p === '/admin/prices/markup') {
+      const s = await settings();
+      const raw = url.searchParams.get('percent');
+      const percent = raw === null ? s.markupPercent : Number(raw);
+      if (!Number.isInteger(percent) || percent < 0 || percent > 500) throw new HttpError(400, 'invalid_input');
+      return send(res, 200, { percent, items: await warehouse.markupSuggestions(percent) });
+    }
+    if (m === 'POST' && p === '/admin/prices/apply') {
+      const { items } = await readJson(req, 64 * 1024);
+      if (!Array.isArray(items) || items.length < 1 || items.length > 500) throw new HttpError(400, 'invalid_input');
+      for (const it of items) {
+        if (!it || typeof it.productId !== 'string' || !Number.isInteger(it.price) || it.price < 0 || it.price > 10_000_000) {
+          throw new HttpError(400, 'invalid_input');
+        }
+      }
+      const updated = [];
+      for (const it of items) {
+        updated.push(await guard(() => repo.updateProduct(it.productId, { price: it.price, priceReason: 'markup' }), { unknown_product: 404 }));
+      }
+      audit('prices_applied', null, { count: updated.length });
+      return send(res, 200, { products: updated });
+    }
+
+    // настройки
+    if (m === 'GET' && p === '/admin/settings') {
+      return send(res, 200, { settings: await settings(), meta: SETTINGS, timeZone: cfg.timeZone });
+    }
+    if (m === 'PUT' && p === '/admin/settings') {
+      const body = await readJson(req, 8192);
+      if (!body || typeof body !== 'object' || !Object.keys(body).length) throw new HttpError(400, 'invalid_input');
+      const updated = await guard(() => warehouse.updateSettings(body));
+      audit('settings_updated', null, { keys: Object.keys(body) });
+      await runAutomation();
+      return send(res, 200, { settings: updated, meta: SETTINGS, timeZone: cfg.timeZone });
+    }
+    return undefined;
+  }
+
   // ---------- маршрутизация ----------
 
   const enrollPage = fs.readFileSync(new URL('../public/enroll.html', import.meta.url));
-  const panelPage = fs.readFileSync(new URL('../public/admin.html', import.meta.url));
-  const catalogPage = fs.readFileSync(new URL('../public/catalog.html', import.meta.url));
+  const panelPage = fs.readFileSync(new URL('../public/panel.html', import.meta.url));
   const ORDER_STATUSES = new Set(['ready', 'picked_up', 'cancelled', 'all']);
 
   async function route(req, res) {
@@ -511,8 +972,9 @@ export async function createApp(options = {}) {
       });
       return res.end(enrollPage);
     }
-    if (m === 'GET' && (p === '/panel' || p === '/panel/catalog')) {
-      // Панели дежурного. Страницы сами по себе без секретов, все данные идут запросами /admin/* с ключом.
+    if (m === 'GET' && (p === '/panel' || p.startsWith('/panel/'))) {
+      // Панель дежурного (одна страница для ПК и телефона). Сама по себе без секретов:
+      // все данные идут запросами /admin/* с ключом.
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -521,7 +983,15 @@ export async function createApp(options = {}) {
         'Content-Security-Policy':
           "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       });
-      return res.end(p === '/panel' ? panelPage : catalogPage);
+      return res.end(panelPage);
+    }
+
+    const wh = /^\/partner-webhook\/([a-z0-9_-]{1,32})$/.exec(p);
+    if (wh && m === 'POST') {
+      rateLimit(req);
+      const raw = await readRaw(req, 16 * 1024);
+      const order = await guard(() => partners.webhook(wh[1], raw, req.headers['x-soldiermart-signature']), { unknown_order: 404 });
+      return send(res, 200, { ok: true, status: order.partner_status });
     }
 
     if (m === 'POST' && p === '/api/login') return login(req, res);
@@ -562,8 +1032,11 @@ export async function createApp(options = {}) {
         if (!ORDER_STATUSES.has(status)) throw new HttpError(400, 'invalid_status');
         const iin = url.searchParams.get('iin');
         if (iin !== null && !isValidIin(iin)) throw new HttpError(400, 'invalid_input');
+        const kind = url.searchParams.get('kind') ?? 'all';
+        if (!['all', 'shop', 'partner'].includes(kind)) throw new HttpError(400, 'invalid_input');
         if (iin) audit('admin_view_orders', iin); // кто смотрел чужую историю, остаётся в журнале
-        const list = await repo.listOrders({ status, iin });
+        await runPartners();
+        const list = await repo.listOrders({ status, iin, kind });
         return send(res, 200, { orders: list.map(adminOrder) });
       }
       if (m === 'GET' && p === '/admin/products') {
@@ -581,11 +1054,12 @@ export async function createApp(options = {}) {
         const notFound = { unknown_product: 404 };
         if (prod[2] && m === 'POST') {
           // Приход (+) или списание (−) остатка.
-          const { delta } = await readJson(req, 4096);
+          const { delta, note } = await readJson(req, 4096);
           if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000) {
             throw new HttpError(400, 'invalid_product', { field: 'delta' });
           }
-          const product = await guard(() => repo.adjustStock(id, delta), notFound);
+          const why = typeof note === 'string' && note.trim() ? note.trim().slice(0, 200) : null;
+          const product = await guard(() => repo.adjustStock(id, delta, why), notFound);
           audit('product_stock', null, { id, delta });
           return send(res, 200, { product });
         }
@@ -601,6 +1075,8 @@ export async function createApp(options = {}) {
           return send(res, 200, { ok: true });
         }
       }
+      const adminRoute = await routeWarehouse(req, res, url, p, m);
+      if (adminRoute !== undefined) return adminRoute;
       if (m === 'GET' && p === '/admin/users') {
         // Поиск человека по части имени или ИИН (для просмотра истории и пополнения).
         const users = await repo.searchUsers((url.searchParams.get('q') ?? '').trim());
@@ -612,8 +1088,12 @@ export async function createApp(options = {}) {
         return send(res, 200, { order: adminOrder(o) });
       }
       if (m === 'POST' && p === '/admin/orders/cancel') {
-        const r = await guard(async () => repo.cancelOrder(await readJson(req, 4096)));
-        audit('order_cancelled', r.order.iin, { total: r.order.total });
+        const body = await readJson(req, 4096);
+        // Причина отмены необязательна для запроса, но панель всегда её спрашивает; пишется в журнал.
+        const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
+        const r = await guard(async () => repo.cancelOrder(body));
+        audit('order_cancelled', r.order.iin, { total: r.order.total, ...(reason ? { reason } : {}) });
+        if (r.order.kind === 'partner') partners.notifyCancel(r.order.id); // сообщаем партнёру, не дожидаясь
         return send(res, 200, { order: adminOrder(r.order), balance: r.balance });
       }
       if (m === 'POST' && p === '/admin/balance') {
@@ -669,7 +1149,35 @@ export async function createApp(options = {}) {
       if (fav && (m === 'PUT' || m === 'DELETE')) {
         return send(res, 200, await setFavorite(session, fav[1], m === 'PUT'));
       }
+      if (m === 'GET' && p === '/api/partners') {
+        return send(res, 200, { partners: await partners.list() });
+      }
+      if (m === 'POST' && p === '/api/partner-orders') {
+        const body = await readJson(req, 16 * 1024);
+        const partnerId = typeof body.partnerId === 'string' && /^[a-z0-9_-]{1,32}$/.test(body.partnerId) ? body.partnerId : null;
+        if (!partnerId) throw new HttpError(400, 'unknown_partner');
+        const requestId =
+          typeof body.requestId === 'string' && body.requestId.length > 0 && body.requestId.length <= 64 ? body.requestId : null;
+        if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 30) throw new HttpError(400, 'invalid_items');
+        const merged = new Map();
+        for (const it of body.items) {
+          if (!it || typeof it.itemId !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(it.itemId) ||
+              !Number.isInteger(it.qty) || it.qty < 1 || it.qty > 20) {
+            throw new HttpError(400, 'invalid_items');
+          }
+          merged.set(it.itemId, (merged.get(it.itemId) ?? 0) + it.qty);
+        }
+        const r = await guard(() => partners.placeOrder(session.iin, requestId, partnerId, merged), { unknown_partner: 404 });
+        if (!r.replay) {
+          audit('partner_order', session.iin, { partnerId, orderId: r.orderId });
+          // Отправляем партнёру сразу; ответ терминалу не ждёт дольше 3 секунд (дальше — фоновые повторы).
+          await Promise.race([partners.dispatch(r.orderId).catch(() => {}), new Promise((ok) => setTimeout(ok, 3000))]);
+        }
+        const order = (await repo.listUserOrders(session.iin, 10)).find((o) => o.id === r.orderId);
+        return send(res, r.replay ? 200 : 201, { order: publicOrder(order), balance: r.balance, replay: r.replay });
+      }
       if (m === 'GET' && p === '/api/orders') {
+        await runPartners(); // свежие статусы доставки
         // Только заказы владельца сеанса: ИИН берётся из токена, не из запроса.
         const mine = await repo.listUserOrders(session.iin, 50);
         return send(res, 200, { orders: mine.map(publicOrder) });
@@ -728,6 +1236,15 @@ export async function createApp(options = {}) {
   const server = cfg.tls ? https.createServer(cfg.tls, handler) : http.createServer(handler);
 
   // Чистим просроченные сеансы и счётчики запросов.
+  const automation = setInterval(() => {
+    if (cfg.automationIntervalMs > 0) runAutomation();
+  }, Math.max(cfg.automationIntervalMs, 60_000));
+  automation.unref();
+  const partnerTimer = setInterval(() => {
+    if (cfg.partnerIntervalMs > 0) runPartners();
+  }, Math.max(cfg.partnerIntervalMs, 5_000));
+  partnerTimer.unref();
+
   const gc = setInterval(() => {
     const t = Date.now();
     for (const [k, v] of hits) if (v.resetAt <= t) hits.delete(k);
@@ -740,8 +1257,17 @@ export async function createApp(options = {}) {
     server,
     db,
     repo,
+    warehouse,
+    auto,
+    analytics,
+    insights,
+    partners,
+    runAutomation,
+    runPartners,
     async close() {
       clearInterval(gc);
+      clearInterval(automation);
+      clearInterval(partnerTimer);
       if (server.listening) {
         await new Promise((resolve) => {
           server.close(() => resolve());

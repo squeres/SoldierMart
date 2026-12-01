@@ -1,18 +1,26 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
 
 class SuccessScreen extends StatelessWidget {
-  const SuccessScreen({super.key, required this.code});
+  const SuccessScreen({super.key, required this.code, this.partnerName, this.eta});
 
   final String code;
+
+  /// Заказ у стороннего сервиса (доставка): название партнёра и когда привезут.
+  final String? partnerName;
+  final DateTime? eta;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final s = app.s;
     final cs = Theme.of(context).colorScheme;
+    final partner = partnerName != null;
+    final accent = partner ? Brand.delivery : cs.primary;
+    final mins = eta == null ? null : (eta!.difference(DateTime.now()).inSeconds / 60).ceil().clamp(1, 600);
 
     return Scaffold(
       body: SafeArea(
@@ -24,9 +32,10 @@ class SuccessScreen extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.check_circle, size: 96, color: cs.primary),
+                  Icon(partner ? Icons.delivery_dining : Icons.check_circle, size: 96, color: accent),
                   const SizedBox(height: 12),
-                  Text(s.t('orderPlaced'),
+                  Text(partner ? '${s.t('deliveryPlaced')} «$partnerName»' : s.t('orderPlaced'),
+                      textAlign: TextAlign.center,
                       style: Theme.of(context)
                           .textTheme
                           .headlineMedium
@@ -39,7 +48,7 @@ class SuccessScreen extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
                     decoration: BoxDecoration(
-                      color: cs.primaryContainer,
+                      color: partner ? Brand.deliveryBg : cs.primaryContainer,
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Text(code,
@@ -47,10 +56,15 @@ class SuccessScreen extends StatelessWidget {
                             fontSize: 56,
                             letterSpacing: 8,
                             fontWeight: FontWeight.bold,
-                            color: cs.onPrimaryContainer)),
+                            color: partner ? Brand.delivery : cs.onPrimaryContainer)),
                   ),
+                  if (partner && mins != null) ...[
+                    const SizedBox(height: 16),
+                    Text('${s.t('deliveryEta')} $mins ${s.t('min')}',
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Brand.delivery)),
+                  ],
                   const SizedBox(height: 20),
-                  Text(s.t('pickupHint'),
+                  Text(partner ? s.t('deliveryHint') : s.t('pickupHint'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 18)),
                   const SizedBox(height: 8),

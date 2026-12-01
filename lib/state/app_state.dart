@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/strings.dart';
 import '../models/assistant.dart';
+import '../models/partner.dart';
 import '../models/product.dart';
 import '../services/api_client.dart';
 import '../services/face_verifier.dart';
@@ -134,6 +135,13 @@ class AppState extends ChangeNotifier {
     ordersFailed = false;
     chat.clear();
     assistantBusy = false;
+    partners = const [];
+    partnersLoading = false;
+    partnersFailed = false;
+    _partnerCart.clear();
+    partnerCartId = null;
+    _partnerRequestId = null;
+    placingPartnerOrder = false;
     if (wasLoggedIn) unawaited(_api.logout());
     notifyListeners();
   }
@@ -456,6 +464,133 @@ class AppState extends ChangeNotifier {
     }
     if (r.failure == OrderFailure.outOfStock) {
       unawaited(loadCatalog()); // обновит остатки и поправит корзину
+    }
+    notifyListeners();
+    return r;
+  }
+
+  // ---------- доставка от сторонних сервисов ----------
+
+  List<Partner> partners = const [];
+  bool partnersLoading = false;
+  bool partnersFailed = false;
+
+  Future<void> loadPartners() async {
+    partnersLoading = true;
+    partnersFailed = false;
+    notifyListeners();
+    try {
+      final list = await _api.partners();
+      if (!loggedIn) return;
+      partners = list;
+      // Партнёр пропал или убрал позиции: чистим корзину доставки.
+      final p = partnerCartId == null ? null : partnerById(partnerCartId!);
+      if (p == null) {
+        _partnerCart.clear();
+        partnerCartId = null;
+      } else {
+        final ids = {for (final i in p.items) i.id: i};
+        _partnerCart.removeWhere((id, _) => !ids.containsKey(id));
+        for (final e in _partnerCart.entries.toList()) {
+          _partnerCart[e.key] = PartnerLine(ids[e.key]!, e.value.qty);
+        }
+      }
+      _partnerRequestId = null;
+    } on ApiException catch (e) {
+      if (e.unauthorized) {
+        _sessionExpired();
+        return;
+      }
+      partnersFailed = true;
+    } catch (_) {
+      partnersFailed = true;
+    } finally {
+      partnersLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Partner? partnerById(String id) {
+    for (final p in partners) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Корзина доставки: только у одного партнёра за раз (одна доставка — один заказ).
+  final Map<String, PartnerLine> _partnerCart = {};
+  String? partnerCartId;
+  bool placingPartnerOrder = false;
+  String? _partnerRequestId;
+
+  List<PartnerLine> get partnerLines => _partnerCart.values.toList();
+  int get partnerCount => _partnerCart.values.fold(0, (a, l) => a + l.qty);
+  int get partnerTotal => _partnerCart.values.fold(0, (a, l) => a + l.total);
+  int partnerQtyOf(PartnerItem i) => _partnerCart[i.id]?.qty ?? 0;
+
+  /// Не больше 20 штук одной позиции (как проверяет сервер).
+  static const maxPartnerQty = 20;
+
+  /// Добавить позицию. Если в корзине доставки другой партнёр, она начинается заново.
+  void addPartnerItem(Partner p, PartnerItem i) {
+    if (partnerCartId != p.id) {
+      _partnerCart.clear();
+      partnerCartId = p.id;
+    }
+    final line = _partnerCart[i.id];
+    if (line == null) {
+      _partnerCart[i.id] = PartnerLine(i, 1);
+    } else if (line.qty < maxPartnerQty) {
+      line.qty++;
+    }
+    _partnerRequestId = null;
+    notifyListeners();
+  }
+
+  void removePartnerItem(PartnerItem i) {
+    final line = _partnerCart[i.id];
+    if (line == null) return;
+    line.qty--;
+    if (line.qty <= 0) _partnerCart.remove(i.id);
+    if (_partnerCart.isEmpty) partnerCartId = null;
+    _partnerRequestId = null;
+    notifyListeners();
+  }
+
+  void clearPartnerCart() {
+    _partnerCart.clear();
+    partnerCartId = null;
+    _partnerRequestId = null;
+    notifyListeners();
+  }
+
+  /// Оформляет заказ у партнёра. Повтор после обрыва связи не спишет деньги дважды.
+  Future<OrderResponse> placePartnerOrder() async {
+    final pid = partnerCartId;
+    if (pid == null || _partnerCart.isEmpty || placingPartnerOrder) {
+      return const OrderResponse(failure: OrderFailure.other);
+    }
+    placingPartnerOrder = true;
+    notifyListeners();
+    final requestId = _partnerRequestId ??= _newRequestId();
+    OrderResponse r;
+    try {
+      r = await _api.placePartnerOrder(pid, partnerLines, requestId);
+    } catch (_) {
+      r = const OrderResponse(failure: OrderFailure.network);
+    }
+    if (!loggedIn) return r;
+    placingPartnerOrder = false;
+    if (r.ok) {
+      _balance = r.balance;
+      _partnerCart.clear();
+      partnerCartId = null;
+      _partnerRequestId = null;
+    } else if (r.failure == OrderFailure.sessionExpired) {
+      _sessionExpired();
+      return r;
+    } else if (r.failure == OrderFailure.unavailable) {
+      unawaited(loadPartners());
     }
     notifyListeners();
     return r;

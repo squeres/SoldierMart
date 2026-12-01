@@ -94,6 +94,9 @@ class OrderRecord {
     required this.status,
     required this.createdAt,
     required this.items,
+    this.partnerName,
+    this.partnerStatus,
+    this.partnerEta,
   });
 
   factory OrderRecord.fromJson(Map<String, dynamic> j) => OrderRecord(
@@ -111,6 +114,9 @@ class OrderRecord {
           for (final i in (j['items'] as List).cast<Map<String, dynamic>>())
             OrderLineRecord.fromJson(i),
         ],
+        partnerName: j['kind'] == 'partner' ? (j['partnerName'] as String? ?? '') : null,
+        partnerStatus: j['partnerStatus'] as String?,
+        partnerEta: DateTime.tryParse(j['partnerEta'] as String? ?? '')?.toLocal(),
       );
 
   final String id;
@@ -121,4 +127,15 @@ class OrderRecord {
   final OrderStatus status;
   final DateTime createdAt;
   final List<OrderLineRecord> items;
+
+  /// Сторонний заказ (доставка от партнёра): название партнёра. null — товары магазина.
+  final String? partnerName;
+
+  /// Статус доставки: new, accepted, cooking, on_way, arrived, failed, rejected.
+  final String? partnerStatus;
+
+  /// Когда примерно привезут.
+  final DateTime? partnerEta;
+
+  bool get isPartner => partnerName != null;
 }

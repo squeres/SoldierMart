@@ -379,5 +379,5 @@ test('страница управления товарами отдаётся с
   const r = await fetch(base + '/panel/catalog');
   assert.equal(r.status, 200);
   assert.ok(r.headers.get('content-security-policy').includes("frame-ancestors 'none'"));
-  assert.ok((await r.text()).includes('управление товарами'));
+  assert.ok((await r.text()).includes('Товары и цены'), 'новая панель с разделом товаров');
 });

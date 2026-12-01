@@ -1,0 +1,1421 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3A3DE8">
+<title>SoldierMart: панель дежурного</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #F6F7FC; --card: #FFFFFF; --soft: #F3F4FB; --lav: #E4E5FF; --line: #E2E4F3; --line2: #C9CCF2;
+    --fg: #0D0D1A; --mute: #5E6180; --accent: #3A3DE8; --accent2: #2A2DB8;
+    --ok: #1F9D55; --okbg: #E5F6EC; --warn: #B7791F; --warnbg: #FFF4DB; --err: #D92D4A; --errbg: #FFE6EA; --info: #3A3DE8; --infobg: #EEEFFF;
+    --ext: #C2410C; --extbg: #FFEDD5; --extline: #FDBA74;   /* сторонние сервисы (доставка) */
+    --r: 16px; --nav: 64px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--fg); font-size: 15px; -webkit-tap-highlight-color: transparent; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  input, select, textarea { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line2); background: #fff; min-width: 0; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+  button { padding: 10px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  button:hover { background: var(--accent2); }
+  button.ghost { background: transparent; color: var(--accent); border: 1.5px solid var(--line2); }
+  button.ghost:hover { background: var(--lav); }
+  button.soft { background: var(--lav); color: var(--accent); }
+  button.danger { background: var(--err); }
+  button.sm { padding: 6px 12px; font-size: 13px; }
+  button:disabled { opacity: .5; cursor: default; }
+  a { color: var(--accent); }
+  h1 { font-size: 24px; margin: 0 0 4px; font-weight: 800; }
+  h2 { font-size: 17px; margin: 0 0 12px; font-weight: 800; }
+  .mute { color: var(--mute); }
+  .small { font-size: 13px; }
+
+  /* ---------- каркас ---------- */
+  #app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+  #side { background: #fff; border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; font-weight: 800; font-size: 18px; }
+  .brand .logo { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 18px; }
+  #side nav button { display: flex; width: 100%; align-items: center; gap: 12px; padding: 11px 12px; margin: 2px 0; background: transparent; color: var(--fg); border-radius: 12px; font-weight: 600; text-align: left; }
+  #side nav button:hover { background: var(--soft); }
+  #side nav button.on { background: var(--lav); color: var(--accent); }
+  #side nav .ico { width: 22px; text-align: center; font-size: 17px; }
+  #side .bottom { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+  main { padding: 24px 28px 110px; max-width: 1280px; width: 100%; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  #mbar, #mnav { display: none; }
+
+  /* ---------- блоки ---------- */
+  .grid { display: grid; gap: 14px; }
+  .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash2 { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; min-width: 0; }
+  .card.pad0 { padding: 0; overflow: hidden; }
+  .kpi .lbl { color: var(--mute); font-size: 13px; }
+  .kpi .val { font-size: 24px; font-weight: 800; margin-top: 4px; }
+  .kpi .delta { font-size: 13px; margin-top: 2px; font-weight: 600; }
+  .up { color: var(--ok); } .down { color: var(--err); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row.end { justify-content: flex-end; }
+  .sp { flex: 1; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 7px 14px; border-radius: 999px; border: 1.5px solid var(--line2); background: #fff; color: var(--fg); font-weight: 600; font-size: 14px; }
+  .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--soft); color: var(--mute); margin: 1px 2px 1px 0; white-space: nowrap; }
+  .tag.ok { background: var(--okbg); color: var(--ok); } .tag.warn { background: var(--warnbg); color: var(--warn); }
+  .tag.err { background: var(--errbg); color: var(--err); } .tag.info { background: var(--infobg); color: var(--info); }
+  /* сторонний заказ: оранжевая метка и полоса слева, чтобы не спутать с товаром магазина */
+  .tag.ext { background: var(--ext); color: #fff; }
+  .tag.extsoft { background: var(--extbg); color: var(--ext); }
+  tr.ext td:first-child { box-shadow: inset 4px 0 0 var(--ext); }
+  tr.ext td { background: #FFFAF5; }
+  .card.ext { border-color: var(--extline); background: linear-gradient(180deg, #FFF7ED, #fff 70%); }
+  .card.ext h2 { color: var(--ext); }
+  .extnote { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--extbg); color: var(--ext); font-weight: 600; }
+  .board { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .stages { display: flex; gap: 4px; margin: 10px 0 4px; }
+  .stages span { flex: 1; height: 6px; border-radius: 99px; background: var(--line); }
+  .stages span.on { background: var(--ext); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { background: transparent; color: var(--mute); border-radius: 0; padding: 10px 14px; border-bottom: 3px solid transparent; }
+  .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .empty { color: var(--mute); text-align: center; padding: 28px 10px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: 14px; }
+  th { color: var(--mute); font-weight: 600; font-size: 13px; background: var(--soft); position: sticky; top: 0; }
+  th.sortable { cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--soft); }
+  .tablewrap { overflow-x: auto; }
+  .sub { color: var(--mute); font-size: 12px; margin-top: 2px; }
+
+  /* подсказки */
+  .tip { display: flex; gap: 12px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: #fff; }
+  .tip + .tip { margin-top: 10px; }
+  .tip .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex: none; }
+  .tip.critical { border-color: #F7C2CB; background: #FFF8F9; } .tip.critical .dot { background: var(--err); }
+  .tip.warning { border-color: #F3DEAF; background: #FFFCF4; } .tip.warning .dot { background: var(--warn); }
+  .tip.info .dot { background: var(--info); } .tip.success .dot { background: var(--ok); }
+  .tip .t { font-weight: 700; } .tip .x { color: var(--mute); margin-top: 3px; font-size: 14px; line-height: 1.4; }
+  .tip .acts { margin-top: 8px; }
+
+  /* графики */
+  svg.chart { width: 100%; height: 200px; display: block; }
+  svg.chart .bar { fill: var(--accent); } svg.chart .bar.prev { fill: var(--lav); }
+  svg.chart text { fill: var(--mute); font-size: 11px; }
+  .hbar { display: grid; grid-template-columns: 120px 1fr 90px; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+  .hbar .track { height: 10px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+  .hbar .fill { height: 100%; background: var(--accent); border-radius: 99px; }
+  .heat { display: grid; grid-template-columns: 26px repeat(24, minmax(10px, 1fr)); gap: 2px; font-size: 10px; color: var(--mute); }
+  .heat div { aspect-ratio: 1; border-radius: 3px; }
+  .heat .lbl { aspect-ratio: auto; display: flex; align-items: center; }
+
+  /* формы и окна */
+  label.f { display: block; font-size: 13px; color: var(--mute); margin: 10px 0 4px; }
+  label.f + input, label.f + select, label.f + textarea { width: 100%; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  dialog { border: 0; border-radius: 20px; padding: 0; width: min(760px, 96vw); max-height: 92vh; box-shadow: 0 20px 60px rgba(13,13,26,.25); }
+  dialog::backdrop { background: rgba(13,13,26,.45); }
+  dialog .dh { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #fff; z-index: 2; }
+  dialog .db { padding: 16px 20px; overflow-y: auto; max-height: calc(92vh - 140px); }
+  dialog .df { display: flex; gap: 8px; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--line); flex-wrap: wrap; background: #fff; position: sticky; bottom: 0; }
+  dialog .close { background: transparent; color: var(--mute); padding: 6px 10px; font-size: 20px; }
+  .lines .line { display: grid; grid-template-columns: minmax(0, 2.2fr) 90px 110px 120px 36px; gap: 8px; align-items: end; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+  .lines .line .hint { font-size: 12px; color: var(--mute); margin-top: 3px; }
+  .lines .line button.x { background: transparent; color: var(--err); padding: 8px; }
+
+  #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: #fff; padding: 12px 18px; border-radius: 14px; z-index: 50; display: none; max-width: 92vw; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+  #toast.err { background: var(--err); }
+
+  /* помощник */
+  #aiBtn { position: fixed; right: 22px; bottom: 22px; width: 58px; height: 58px; border-radius: 50%; padding: 0; font-size: 22px; box-shadow: 0 10px 28px rgba(58,61,232,.4); z-index: 30; }
+  #ai { position: fixed; right: 22px; bottom: 92px; width: min(420px, calc(100vw - 24px)); height: min(620px, calc(100vh - 120px)); background: #fff; border-radius: 20px; box-shadow: 0 20px 60px rgba(13,13,26,.25); display: none; flex-direction: column; z-index: 31; overflow: hidden; }
+  #ai.open { display: flex; }
+  #ai .ah { padding: 14px 16px; background: var(--accent); color: #fff; display: flex; align-items: center; gap: 8px; font-weight: 800; }
+  #ai .ah button { background: transparent; padding: 4px 8px; font-size: 18px; }
+  #ai .msgs { flex: 1; overflow-y: auto; padding: 14px; background: var(--bg); }
+  .msg { max-width: 92%; padding: 10px 12px; border-radius: 14px; margin: 6px 0; line-height: 1.4; white-space: pre-wrap; font-size: 14px; }
+  .msg.me { background: var(--accent); color: #fff; margin-left: auto; }
+  .msg.bot { background: #fff; border: 1px solid var(--line); }
+  .msg .r { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+  .msg .r b { display: block; }
+  #ai .qs { padding: 8px 10px 0; display: flex; gap: 6px; overflow-x: auto; background: #fff; }
+  #ai .qs button { padding: 6px 11px; font-size: 13px; }
+  #ai form { display: flex; gap: 8px; padding: 10px; background: #fff; }
+  #ai form input { flex: 1; }
+
+  #login { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+  #login .card { width: min(420px, 100%); padding: 28px; }
+
+  /* ---------- телефон ---------- */
+  @media (max-width: 900px) {
+    #app { display: block; }
+    #side { display: none; }
+    #mbar { display: flex; position: sticky; top: 0; z-index: 20; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); align-items: center; gap: 10px; }
+    #mbar .ttl { font-weight: 800; font-size: 17px; flex: 1; }
+    #mnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
+    #mnav button { background: transparent; color: var(--mute); border-radius: 0; padding: 8px 2px; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; height: var(--nav); justify-content: center; }
+    #mnav button .ico { font-size: 20px; }
+    #mnav button.on { color: var(--accent); }
+    main { padding: 14px 12px calc(var(--nav) + 90px); }
+    .top h1 { display: none; }
+    .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .g3, .g2, .dash2 { grid-template-columns: 1fr; }
+    .kpi .val { font-size: 20px; }
+    #aiBtn { bottom: calc(var(--nav) + 16px + env(safe-area-inset-bottom)); right: 14px; width: 52px; height: 52px; }
+    #ai { right: 0; left: 0; bottom: 0; width: 100%; height: 100%; border-radius: 0; }
+    dialog { width: 100vw; max-width: 100vw; max-height: 100vh; height: 100%; border-radius: 0; margin: 0; }
+    dialog .db { max-height: calc(100vh - 140px); }
+    .lines .line { grid-template-columns: 1fr 1fr; }
+    .lines .line .pname { grid-column: 1 / -1; }
+    .hbar { grid-template-columns: 90px 1fr 80px; }
+    /* таблицы превращаются в карточки */
+    table.cards thead { display: none; }
+    table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; width: 100%; }
+    table.cards tr { border-bottom: 1px solid var(--line); padding: 10px 12px; }
+    table.cards td { border: 0; padding: 2px 0; text-align: left !important; }
+    table.cards td[data-l]::before { content: attr(data-l) ': '; color: var(--mute); font-size: 12px; }
+    table.cards tr.ext { box-shadow: inset 4px 0 0 var(--ext); }
+    table.cards tr.ext td:first-child { box-shadow: none; }
+    #toast { bottom: calc(var(--nav) + 14px + env(safe-area-inset-bottom)); }
+  }
+</style>
+</head>
+<body>
+
+<section id="login" hidden>
+  <div class="card">
+    <div class="brand"><span class="logo">S</span>SoldierMart</div>
+    <h2>Панель дежурного</h2>
+    <p class="mute small">Ключ дежурного лежит в файле <code>backend/data/admin.key</code> (или задан переменной ADMIN_KEY).</p>
+    <input id="key" type="password" autocomplete="off" placeholder="Ключ дежурного" style="width:100%">
+    <label class="row small mute" style="margin:12px 0"><input id="remember" type="checkbox"> Запомнить на этом устройстве (только на личном, защищённом паролем)</label>
+    <button id="enter" style="width:100%">Войти</button>
+    <p id="loginErr" class="small" style="color:var(--err)" hidden></p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <aside id="side">
+    <div class="brand"><span class="logo">S</span>SoldierMart</div>
+    <nav id="nav"></nav>
+    <div class="bottom">
+      <button class="ghost sm" id="logout" style="width:100%">Выйти</button>
+    </div>
+  </aside>
+  <div>
+    <header id="mbar"><span class="logo" style="width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800">S</span><span class="ttl" id="mtitle"></span><button class="ghost sm" id="mlogout">Выйти</button></header>
+    <main id="main"></main>
+  </div>
+  <nav id="mnav"></nav>
+</div>
+
+<button id="aiBtn" title="Помощник" hidden>✦</button>
+<section id="ai" aria-label="Помощник">
+  <div class="ah">✦ Помощник<span class="sp"></span><button id="aiClose" title="Закрыть">✕</button></div>
+  <div class="msgs" id="aiMsgs"></div>
+  <div class="qs" id="aiQs"></div>
+  <form id="aiForm"><input id="aiInput" maxlength="500" placeholder="Спросите о продажах, складе, поставках…" autocomplete="off"><button>➤</button></form>
+</section>
+
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script>
+'use strict';
+// Всё внутри своей области видимости: имена не пересекаются с глобальными (window.top и т. п.).
+(() => {
+// ============================================================================
+//  Общее
+// ============================================================================
+const $ = (id) => document.getElementById(id);
+const KEY = 'sm_admin_key';
+let key = '';
+try { key = sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || ''; } catch {}
+let TZ = 'Asia/Almaty';
+
+/** Элемент со всем содержимым только как текст (данные с сервера не вставляются как HTML). */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'checked') e.checked = !!v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat(9)) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+const fmt = new Intl.NumberFormat('ru-RU');
+const money = (n) => (n === null || n === undefined ? '—' : fmt.format(Math.round(n)) + ' ₸');
+const num = (n) => (n === null || n === undefined ? '—' : fmt.format(n));
+const when = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const dayLabel = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const delta = (x, inverse = false) => {
+  if (x === null || x === undefined) return h('div', { class: 'delta mute' }, 'нет сравнения');
+  const good = inverse ? x < 0 : x > 0;
+  return h('div', { class: 'delta ' + (x === 0 ? 'mute' : good ? 'up' : 'down') }, (x > 0 ? '▲ +' : x < 0 ? '▼ ' : '') + x + '% к прошлому периоду');
+};
+
+let toastT;
+function toast(text, err = false) {
+  const t = $('toast');
+  t.textContent = text; t.className = err ? 'err' : ''; t.style.display = 'block';
+  clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = 'none'), 3500);
+}
+
+const ERRORS = {
+  forbidden: 'Неверный ключ дежурного.', too_many_requests: 'Слишком много запросов, подождите минуту.',
+  unknown_product: 'Товар не найден.', product_exists: 'Товар с таким кодом уже есть.', insufficient_stock: 'Остаток не может стать меньше нуля.',
+  product_in_active_orders: 'Товар есть в заказах, ожидающих выдачи: его можно только скрыть.', unknown_order: 'Заказ не найден.',
+  order_not_ready: 'Заказ уже выдан или отменён.', unknown_user: 'Такого ИИН нет.', invalid_amount: 'Сумма: целое число, не 0, до 1 000 000.',
+  insufficient_funds: 'Недостаточно средств.', unknown_receipt: 'Приёмка не найдена.', receipt_not_draft: 'Приёмка уже проведена или отменена.',
+  empty_receipt: 'В приёмке нет строк.', invalid_setting: 'Значение вне допустимых пределов.', session_expired: 'Ключ больше не подходит.',
+  partner_not_arrived: 'Заказ ещё не привезли: выдать можно только после доставки.', unknown_partner: 'Партнёр не найден.',
+  partner_exists: 'Партнёр с таким кодом уже есть.', partner_has_active_orders: 'У партнёра есть заказы в работе: сначала выдайте или отмените их.',
+  unknown_item: 'Позиция меню не найдена.', item_exists: 'Позиция с таким кодом уже есть.', status_backwards: 'Статус доставки нельзя вернуть назад.',
+  invalid_status: 'Недопустимый статус.', nothing_to_update: 'Нечего сохранять.',
+};
+const FIELDS = { id: 'код (латиница, цифры, - и _)', name: 'название', commissionPercent: 'комиссия, %', apiUrl: 'адрес API (http/https)', apiKey: 'ключ API',
+  webhookSecret: 'секрет подписи (не короче 16 символов)', etaMinutes: 'время доставки, мин', minOrder: 'минимальный заказ', nameKk: 'название (каз.)', extId: 'код у партнёра',
+  description: 'описание', deliveryNote: 'примечание', supplier: 'поставщик', receivedAt: 'дата прихода', items: 'строки', nameRu: 'название', price: 'цена', stock: 'остаток', cost: 'закупочная цена', minStock: 'мин. остаток', category: 'категория', icon: 'значок' };
+function errText(j, status) {
+  if (j.field) {
+    const m = /^items\[(\d+)\]\.(\w+)$/.exec(j.field);
+    return 'Проверьте поле: ' + (m ? `строка ${+m[1] + 1}, ${({ qty: 'количество', cost: 'закупочная цена', newPrice: 'новая цена', productId: 'товар' })[m[2]]}` : FIELDS[j.field] || j.field);
+  }
+  return ERRORS[j.error] || 'Ошибка: ' + (j.error || status);
+}
+async function api(method, path, body) {
+  let r;
+  try {
+    r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch { throw new Error('Нет связи с сервером.'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 403) { logout(); throw new Error(ERRORS.forbidden); }
+  if (!r.ok) throw new Error(errText(j, r.status));
+  return j;
+}
+const run = async (fn) => { try { return await fn(); } catch (e) { toast(e.message, true); } };
+
+// ============================================================================
+//  Вход
+// ============================================================================
+function showLogin() { $('login').hidden = false; $('app').hidden = true; $('aiBtn').hidden = true; $('ai').classList.remove('open'); }
+function logout() {
+  key = '';
+  try { sessionStorage.removeItem(KEY); localStorage.removeItem(KEY); } catch {}
+  showLogin();
+}
+async function enter() {
+  key = $('key').value.trim();
+  $('loginErr').hidden = true;
+  try {
+    await api('GET', '/admin/settings');
+    try { ($('remember').checked ? localStorage : sessionStorage).setItem(KEY, key); } catch {}
+    $('key').value = '';
+    boot();
+  } catch (e) {
+    $('loginErr').textContent = e.message; $('loginErr').hidden = false; showLogin();
+  }
+}
+$('enter').onclick = enter;
+$('key').addEventListener('keydown', (e) => e.key === 'Enter' && enter());
+$('logout').onclick = logout; $('mlogout').onclick = logout;
+
+// ============================================================================
+//  Навигация
+// ============================================================================
+const PAGES = [
+  { id: 'dashboard', title: 'Главная', ico: '⌂', mobile: true },
+  { id: 'sales', title: 'Продажи', ico: '▤', mobile: true },
+  { id: 'warehouse', title: 'Склад', ico: '▦', mobile: true },
+  { id: 'products', title: 'Товары и цены', short: 'Товары', ico: '◫', mobile: true },
+  { id: 'orders', title: 'Заказы', ico: '☰' },
+  { id: 'delivery', title: 'Доставка (сторонние)', short: 'Доставка', ico: '🍔' },
+  { id: 'people', title: 'Люди', ico: '☺' },
+  { id: 'settings', title: 'Настройки', ico: '⚙' },
+  { id: 'more', title: 'Ещё', ico: '⋯', mobileOnly: true },
+];
+let page = 'dashboard';
+let pageArg = null;
+
+function buildNav() {
+  $('nav').replaceChildren(...PAGES.filter((p) => !p.mobileOnly).map((p) =>
+    h('button', { 'data-p': p.id, onclick: () => go(p.id) }, h('span', { class: 'ico' }, p.ico), p.title)));
+  $('mnav').replaceChildren(...PAGES.filter((p) => p.mobile || p.mobileOnly).map((p) =>
+    h('button', { 'data-p': p.id, onclick: () => go(p.id) }, h('span', { class: 'ico' }, p.ico), p.short || p.title)));
+}
+function go(id, arg = null) {
+  page = id; pageArg = arg;
+  const hash = '#/' + id + (arg ? '/' + arg : '');
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+  render();
+}
+function markNav() {
+  const mobileMore = !PAGES.find((p) => p.id === page)?.mobile;
+  for (const b of document.querySelectorAll('#nav button, #mnav button')) {
+    b.classList.toggle('on', b.dataset.p === page || (b.parentElement.id === 'mnav' && b.dataset.p === 'more' && mobileMore));
+  }
+  const p = PAGES.find((x) => x.id === page);
+  $('mtitle').textContent = p ? p.title : '';
+  document.title = (p ? p.title + ' · ' : '') + 'SoldierMart';
+}
+function pageTop(title, sub, ...right) {
+  return h('div', { class: 'top' }, h('div', {}, h('h1', {}, title), sub ? h('div', { class: 'mute' }, sub) : null), h('div', { class: 'row' }, ...right));
+}
+async function render() {
+  markNav();
+  const main = $('main');
+  main.replaceChildren(h('div', { class: 'empty' }, 'Загрузка…'));
+  try {
+    const view = await (VIEWS[page] || VIEWS.dashboard)(pageArg);
+    main.replaceChildren(view);
+  } catch (e) {
+    main.replaceChildren(h('div', { class: 'card empty' }, e.message, h('div', { style: 'margin-top:10px' }, h('button', { class: 'soft', onclick: render }, 'Повторить'))));
+  }
+  window.scrollTo(0, 0);
+}
+
+// ============================================================================
+//  Действия из подсказок и помощника
+// ============================================================================
+async function doAction(a) {
+  if (!a) return;
+  if (a.type === 'reorder') {
+    const r = await run(() => api('POST', '/admin/reorder/receipts'));
+    if (r) { toast(r.receipts.length ? `Готово черновиков дозаказа: ${r.receipts.length}` : 'Дозаказывать нечего'); go('warehouse', 'receipts'); }
+  } else if (a.type === 'openReceipt') { openReceipt(a.id); }
+  else if (a.type === 'setPrice') {
+    if (!confirm(`Поставить цену ${money(a.price)}?`)) return;
+    const r = await run(() => api('PUT', '/admin/products/' + a.productId, { price: a.price }));
+    if (r) { toast('Цена изменена'); render(); }
+  } else if (a.type === 'product') { openProduct(a.productId); }
+  else if (a.type === 'hide') {
+    const r = await run(() => api('PUT', '/admin/products/' + a.productId, { active: false }));
+    if (r) { toast('Товар скрыт'); render(); }
+  } else if (a.type === 'patterns') { go('warehouse', 'patterns'); }
+  else if (a.type === 'orders') { go('orders'); }
+  else if (a.type === 'sales') { go('sales'); }
+  else if (a.type === 'products') { go('products'); }
+  else if (a.type === 'partners') { go('delivery'); }
+}
+const TIP_LEVEL = { critical: 'Срочно', warning: 'Внимание', info: 'Совет', success: 'Хорошо' };
+function tipCard(t) {
+  return h('div', { class: 'tip ' + t.level },
+    h('div', { class: 'dot' }),
+    h('div', { style: 'min-width:0;flex:1' },
+      h('div', { class: 't' }, t.title),
+      h('div', { class: 'x' }, t.text),
+      t.action ? h('div', { class: 'acts' }, h('button', { class: 'sm ' + (t.level === 'critical' ? '' : 'soft'), onclick: () => doAction(t.action) }, t.action.label || 'Открыть')) : null));
+}
+
+// ============================================================================
+//  Графики
+// ============================================================================
+function barChart(series, { valueKey = 'revenue', fmtVal = money, height = 200 } = {}) {
+  const W = 720, H = height, pad = { l: 8, r: 8, t: 14, b: 26 };
+  const max = Math.max(1, ...series.map((d) => d[valueKey]));
+  const bw = (W - pad.l - pad.r) / Math.max(1, series.length);
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'chart'); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.style.height = H + 'px';
+  const step = Math.ceil(series.length / 8);
+  series.forEach((d, i) => {
+    const v = d[valueKey];
+    const bh = ((H - pad.t - pad.b) * v) / max;
+    const r = document.createElementNS(ns, 'rect');
+    r.setAttribute('x', pad.l + i * bw + bw * 0.15); r.setAttribute('width', Math.max(1, bw * 0.7));
+    r.setAttribute('y', H - pad.b - bh); r.setAttribute('height', Math.max(v ? 2 : 0, bh)); r.setAttribute('rx', 3);
+    r.setAttribute('class', 'bar');
+    const tt = document.createElementNS(ns, 'title'); tt.textContent = `${dayLabel(d.date)}: ${fmtVal(v)}${d.orders !== undefined ? `, заказов ${d.orders}` : ''}`;
+    r.append(tt); svg.append(r);
+    if (i % step === 0) {
+      const t = document.createElementNS(ns, 'text');
+      t.setAttribute('x', pad.l + i * bw + bw / 2); t.setAttribute('y', H - 8); t.setAttribute('text-anchor', 'middle');
+      t.textContent = d.date.slice(8, 10) + '.' + d.date.slice(5, 7);
+      svg.append(t);
+    }
+  });
+  const mt = document.createElementNS(ns, 'text'); mt.setAttribute('x', W - pad.r); mt.setAttribute('y', 11); mt.setAttribute('text-anchor', 'end');
+  mt.textContent = 'макс. ' + fmtVal(max); svg.append(mt);
+  return svg;
+}
+function hbars(rows, { label, value, fmtVal = money }) {
+  const max = Math.max(1, ...rows.map(value));
+  return h('div', {}, rows.map((r) => h('div', { class: 'hbar' },
+    h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', title: label(r) }, label(r)),
+    h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${(100 * value(r)) / max}%` })),
+    h('div', { class: 'num', style: 'text-align:right' }, fmtVal(value(r))))));
+}
+function heatmap(grid) {
+  const max = Math.max(1, ...grid.flat());
+  const names = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+  const cells = [h('div', {})];
+  for (let hh = 0; hh < 24; hh++) cells.push(h('div', { class: 'lbl', style: 'justify-content:center' }, hh % 3 === 0 ? String(hh) : ''));
+  grid.forEach((row, d) => {
+    cells.push(h('div', { class: 'lbl' }, names[d]));
+    row.forEach((n, hh) => cells.push(h('div', { title: `${names[d]} ${hh}:00 — заказов: ${n}`, style: `background:${n ? `rgba(58,61,232,${0.12 + (0.88 * n) / max})` : 'var(--soft)'}` })));
+  });
+  return h('div', { class: 'heat' }, cells);
+}
+
+const TAGS = {
+  hit: ['хит', 'ok'], growing: ['растёт', 'ok'], falling: ['падает', 'warn'], dead: ['не идёт', 'err'],
+  out: ['нет в наличии', 'err'], low: ['заканчивается', 'warn'], loss: ['в убыток', 'err'], low_margin: ['низкая маржа', 'warn'],
+  no_cost: ['нет закупки', ''], hidden: ['скрыт', ''],
+};
+const tagEls = (tags) => (tags || []).map((t) => (TAGS[t] ? h('span', { class: 'tag ' + TAGS[t][1] }, TAGS[t][0]) : null));
+const CAT = { food: 'Еда', hygiene: 'Гигиена', clothing: 'Одежда', stationery: 'Прочее' };
+
+// ============================================================================
+//  Главная
+// ============================================================================
+const VIEWS = {};
+VIEWS.dashboard = async () => {
+  const d = await api('GET', '/admin/dashboard');
+  TZ = d.timeZone || TZ;
+  const w = d.week;
+  const today = new Date().toLocaleDateString('ru-RU', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
+  const drafts = d.drafts.filter((r) => r.status === 'draft');
+  return h('div', {},
+    pageTop('Главная', today[0].toUpperCase() + today.slice(1)),
+    h('div', { class: 'grid g4' },
+      kpi('Выручка сегодня', money(d.today.revenue), h('div', { class: 'delta mute' }, `заказов: ${d.today.orders}`)),
+      kpi('Выручка за 7 дней', money(w.revenue), delta(w.change.revenue)),
+      kpi('Прибыль за 7 дней', money(w.profit), w.margin !== null ? h('div', { class: 'delta mute' }, `маржа ${w.margin}%`) : null),
+      kpi('Средний чек', money(w.avgCheck), delta(w.change.avgCheck))),
+    d.partners && (d.partners.week.orders || d.partners.active) ? h('div', { class: 'card ext', style: 'margin-top:14px' },
+      h('div', { class: 'row' },
+        h('h2', { style: 'margin:0' }, '🍔 Сторонние заказы'), h('span', { class: 'tag ext' }, 'не товары магазина'), h('span', { class: 'sp' }),
+        h('button', { class: 'sm', style: 'background:var(--ext)', onclick: () => go('delivery') }, d.partners.active ? `В работе: ${d.partners.active}` : 'Открыть')),
+      h('div', { class: 'grid g4', style: 'margin-top:12px' },
+        extKpi('Заказов за 7 дней', num(d.partners.week.orders)),
+        extKpi('Оборот партнёров', money(d.partners.week.gmv)),
+        extKpi('Комиссия магазина', money(d.partners.week.commission)),
+        extKpi('Партнёрам к оплате', money(d.partners.week.payable)))) : null,
+    h('div', { class: 'grid dash2', style: 'margin-top:14px' },
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, '✦ Подсказки'), h('span', { class: 'sp' }), h('span', { class: 'mute small' }, d.insights.length ? `${d.insights.length}` : '')),
+        h('div', { style: 'margin-top:12px' }, d.insights.length ? d.insights.slice(0, 8).map(tipCard) : h('div', { class: 'empty' }, 'Всё в порядке: срочных дел нет.'))),
+      h('div', {},
+        h('div', { class: 'card' },
+          h('h2', {}, 'Поставки'),
+          d.deliveries.length || drafts.length ? null : h('div', { class: 'mute small' }, 'Расписаний поставок пока нет. Когда поставщик привезёт товар в один и тот же день недели несколько раз, приёмка будет готовиться сама.'),
+          d.deliveries.map((u) => h('div', { class: 'tip ' + (u.receiptStatus === 'draft' ? 'warning' : 'info') },
+            h('div', { class: 'dot' }),
+            h('div', { style: 'flex:1;min-width:0' },
+              h('div', { class: 't' }, `${dayLabel(u.date)}, ${u.hourFrom}–${u.hourTo} ч`),
+              h('div', { class: 'x' }, `${u.supplier || 'без поставщика'}: ${u.items.map((i) => `${i.name} ×${i.qty}`).join(', ')}`),
+              u.receiptId && u.receiptStatus === 'draft' ? h('div', { class: 'acts' }, h('button', { class: 'sm', onclick: () => openReceipt(u.receiptId) }, 'Принять')) : null,
+              u.receiptStatus === 'posted' ? h('div', { class: 'acts' }, h('span', { class: 'tag ok' }, 'принято')) : null))),
+          drafts.filter((r) => r.auto !== 'auto').length ? h('div', { style: 'margin-top:10px' },
+            h('div', { class: 'mute small' }, 'Черновики приёмок:'),
+            drafts.filter((r) => r.auto !== 'auto').map((r) => h('div', { class: 'row', style: 'margin-top:6px' },
+              h('span', {}, `№${r.number} ${r.supplier || 'без поставщика'} — ${r.items.length} поз.`), h('span', { class: 'sp' }),
+              h('button', { class: 'sm soft', onclick: () => openReceipt(r.id) }, 'Открыть')))) : null),
+        h('div', { class: 'card', style: 'margin-top:14px' },
+          h('h2', {}, 'Выручка за 30 дней'), barChart(d.daily, { height: 170 })))));
+};
+function kpi(label, value, extra) { return h('div', { class: 'card kpi' }, h('div', { class: 'lbl' }, label), h('div', { class: 'val' }, value), extra); }
+function extKpi(label, value) { return h('div', { class: 'kpi' }, h('div', { class: 'lbl' }, label), h('div', { class: 'val', style: 'color:var(--ext)' }, value)); }
+
+// ============================================================================
+//  Продажи
+// ============================================================================
+let salesPeriod = '30d';
+let salesState = { q: '', tag: '', sort: 'revenue', dir: -1 };
+VIEWS.sales = async () => {
+  const a = await api('GET', '/admin/analytics?period=' + salesPeriod);
+  const s = a.summary;
+  const periods = [['today', 'Сегодня'], ['7d', '7 дней'], ['30d', '30 дней'], ['90d', '90 дней'], ['365d', 'Год']];
+  const table = h('div', {});
+  const drawTable = () => table.replaceChildren(productTable(a.products));
+  drawTable();
+  const tagFilter = h('select', { onchange: (e) => { salesState.tag = e.target.value; drawTable(); } },
+    h('option', { value: '' }, 'Все товары'), Object.entries(TAGS).map(([k, [l]]) => h('option', { value: k }, l)));
+  tagFilter.value = salesState.tag;
+  return h('div', {},
+    pageTop('Продажи', 'Что продаётся хорошо, что не идёт и почему',
+      h('div', { class: 'chips' }, periods.map(([k, l]) => h('button', { class: 'chip' + (k === salesPeriod ? ' on' : ''), onclick: () => { salesPeriod = k; render(); } }, l)))),
+    h('div', { class: 'grid g4' },
+      kpi('Выручка ' + a.label, money(s.revenue), delta(s.change.revenue)),
+      kpi('Прибыль', money(s.profit), h('div', { class: 'delta mute' }, s.margin !== null ? `маржа ${s.margin}%` + (s.profitKnownShare < 100 ? ` · известна для ${s.profitKnownShare}%` : '') : 'нет закупочных цен')),
+      kpi('Заказов', num(s.orders), delta(s.change.orders)),
+      kpi('Средний чек', money(s.avgCheck), delta(s.change.avgCheck))),
+    a.partners && a.partners.totals.orders ? h('div', { class: 'extnote', style: 'margin-top:14px' }, h('span', { style: 'font-size:20px' }, '🍔'),
+      h('div', { style: 'flex:1' }, `Сторонние заказы ${a.label} в выручку магазина не входят: ${a.partners.totals.orders} заказ(ов) на ${money(a.partners.totals.gmv)}, комиссия магазина ${money(a.partners.totals.commission)}.`),
+      h('button', { class: 'sm', style: 'background:var(--ext)', onclick: () => go('delivery', 'report') }, 'Отчёт')) : null,
+    a.daily.length > 1 ? h('div', { class: 'card', style: 'margin-top:14px' }, h('h2', {}, 'Выручка по дням'), barChart(a.daily)) : null,
+    h('div', { class: 'grid g2', style: 'margin-top:14px' },
+      h('div', { class: 'card' }, h('h2', {}, '🔥 Лучше всего продаётся'),
+        a.top.length ? hbars(a.top, { label: (r) => r.name, value: (r) => r.revenue }) : h('div', { class: 'empty' }, 'Продаж нет')),
+      h('div', { class: 'card' }, h('h2', {}, '🧊 Не идёт'),
+        a.deadStockValue ? h('div', { class: 'mute small', style: 'margin:-6px 0 8px' }, `В залежавшемся товаре заморожено ${money(a.deadStockValue)}`) : null,
+        a.worst.length ? a.worst.map((r) => h('div', { class: 'row', style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
+          h('div', { style: 'flex:1;min-width:0' }, h('div', {}, r.name), h('div', { class: 'sub' }, `${r.qty ? `продано ${r.qty}` : 'не продавался'}${r.idleDays !== null ? `, последняя продажа ${r.idleDays} дн. назад` : ''} · остаток ${r.stock}`)),
+          h('button', { class: 'sm ghost', onclick: () => openProduct(r.productId) }, 'Цена'))) : h('div', { class: 'empty' }, 'Всё продаётся'))),
+    h('div', { class: 'grid g2', style: 'margin-top:14px' },
+      h('div', { class: 'card' }, h('h2', {}, 'По категориям'),
+        a.categories.length ? hbars(a.categories, { label: (r) => CAT[r.category] || r.category, value: (r) => r.revenue }) : h('div', { class: 'empty' }, 'Нет данных')),
+      h('div', { class: 'card' }, h('h2', {}, 'Когда покупают'), heatmap(a.heatmap))),
+    h('div', { class: 'card pad0', style: 'margin-top:14px' },
+      h('div', { class: 'row', style: 'padding:14px' },
+        h('h2', { style: 'margin:0' }, 'Все товары'), h('span', { class: 'sp' }),
+        h('input', { placeholder: 'Поиск', value: salesState.q, oninput: (e) => { salesState.q = e.target.value; drawTable(); } }), tagFilter),
+      table));
+};
+function productTable(items) {
+  const q = salesState.q.trim().toLowerCase();
+  let list = items.filter((i) => (!q || i.name.toLowerCase().includes(q)) && (!salesState.tag || i.tags.includes(salesState.tag)));
+  const k = salesState.sort;
+  list.sort((a, b) => ((a[k] ?? -1e15) - (b[k] ?? -1e15)) * salesState.dir);
+  const th = (label, key, cls = 'num') => h('th', { class: cls + ' sortable', onclick: () => { salesState.dir = salesState.sort === key ? -salesState.dir : -1; salesState.sort = key; render(); } }, label + (salesState.sort === key ? (salesState.dir < 0 ? ' ↓' : ' ↑') : ''));
+  if (!list.length) return h('div', { class: 'empty' }, 'Ничего не найдено');
+  return h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Товар'), th('Продано', 'qty'), th('Выручка', 'revenue'), th('Прибыль', 'profit'), th('Маржа', 'margin'), th('Остаток', 'stock'), th('Хватит, дн.', 'coverDays'), th('Динамика', 'trend'), h('th', {}, 'ABC'))),
+    h('tbody', {}, list.map((i) => h('tr', { class: 'click', onclick: () => openProduct(i.productId) },
+      h('td', {}, h('div', { style: 'font-weight:600' }, i.name), h('div', {}, tagEls(i.tags))),
+      h('td', { class: 'num', 'data-l': 'Продано' }, num(i.qty)),
+      h('td', { class: 'num', 'data-l': 'Выручка' }, money(i.revenue)),
+      h('td', { class: 'num', 'data-l': 'Прибыль' }, i.profit === null ? '—' : money(i.profit)),
+      h('td', { class: 'num', 'data-l': 'Маржа' }, i.margin === null ? '—' : i.margin + '%'),
+      h('td', { class: 'num', 'data-l': 'Остаток' }, num(i.stock)),
+      h('td', { class: 'num', 'data-l': 'Хватит, дн.' }, i.coverDays === null ? '—' : i.coverDays),
+      h('td', { class: 'num ' + (i.trend > 0 ? 'up' : i.trend < 0 ? 'down' : ''), 'data-l': 'Динамика' }, i.trend === null ? '—' : (i.trend > 0 ? '+' : '') + i.trend + '%'),
+      h('td', { 'data-l': 'ABC' }, i.abc))))));
+}
+
+// ============================================================================
+//  Склад
+// ============================================================================
+let whTab = 'receipts';
+VIEWS.warehouse = async (arg) => {
+  if (arg) whTab = arg;
+  const tabs = [['receipts', 'Приёмки'], ['expected', 'Ожидается'], ['patterns', 'Расписание поставок'], ['reorder', 'Дозаказ'], ['moves', 'Движение']];
+  const body = await WH[whTab]();
+  return h('div', {},
+    pageTop('Склад', 'Приёмка товара, поставки по расписанию, дозаказ', h('button', { onclick: () => openReceipt(null) }, '+ Новая приёмка')),
+    h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: k === whTab ? 'on' : '', onclick: () => go('warehouse', k) }, l))),
+    body);
+};
+const RSTATUS = { draft: ['черновик', 'warn'], posted: ['проведена', 'ok'], cancelled: ['отменена', ''], expired: ['не проведена', ''] };
+const WH = {};
+WH.receipts = async () => {
+  const { receipts } = await api('GET', '/admin/receipts');
+  if (!receipts.length) return h('div', { class: 'card empty' }, 'Приёмок пока нет. Нажмите «Новая приёмка», когда привезут товар.');
+  return h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+    h('thead', {}, h('tr', {}, h('th', {}, '№'), h('th', {}, 'Поставщик'), h('th', {}, 'Состав'), h('th', { class: 'num' }, 'Сумма'), h('th', {}, 'Приход'), h('th', {}, 'Статус'))),
+    h('tbody', {}, receipts.map((r) => h('tr', { class: 'click', onclick: () => openReceipt(r.id) },
+      h('td', { 'data-l': '№' }, r.number),
+      h('td', {}, h('b', {}, r.supplier || 'без поставщика'), r.auto ? h('div', {}, h('span', { class: 'tag info' }, r.auto === 'auto' ? '✦ по расписанию' : '✦ дозаказ')) : null),
+      h('td', { 'data-l': 'Состав' }, r.items.slice(0, 3).map((i) => `${i.name} ×${i.qty}`).join(', ') + (r.items.length > 3 ? ` и ещё ${r.items.length - 3}` : '')),
+      h('td', { class: 'num', 'data-l': 'Сумма' }, money(r.totalCost)),
+      h('td', { 'data-l': 'Приход' }, r.status === 'draft' && r.expectedDate ? 'ожидается ' + dayLabel(r.expectedDate) : when(r.receivedAt)),
+      h('td', {}, h('span', { class: 'tag ' + RSTATUS[r.status][1] }, RSTATUS[r.status][0]))))))));
+};
+WH.expected = async () => {
+  const { deliveries } = await api('GET', '/admin/expected?days=14');
+  if (!deliveries.length) return h('div', { class: 'card empty' }, 'В ближайшие две недели поставок по расписанию нет.');
+  return h('div', {}, deliveries.map((u) => h('div', { class: 'card', style: 'margin-bottom:10px' },
+    h('div', { class: 'row' }, h('b', {}, `${dayLabel(u.date)}, ${u.hourFrom}–${u.hourTo} ч`), h('span', { class: 'mute' }, '· ' + (u.supplier || 'без поставщика')), h('span', { class: 'sp' }),
+      u.receiptStatus === 'draft' ? h('button', { class: 'sm', onclick: () => openReceipt(u.receiptId) }, 'Принять') : u.receiptStatus ? h('span', { class: 'tag ' + RSTATUS[u.receiptStatus][1] }, RSTATUS[u.receiptStatus][0]) : h('span', { class: 'tag' }, 'черновик появится в день поставки')),
+    h('div', { class: 'mute', style: 'margin-top:6px' }, u.items.map((i) => `${i.name} ×${i.qty}`).join(', ') + ` · на ${money(u.totalCost)}`))));
+};
+WH.patterns = async () => {
+  const { patterns, settings } = await api('GET', '/admin/receipt-patterns');
+  const intro = h('div', { class: 'card', style: 'margin-bottom:14px' }, h('b', {}, '✦ Как это работает. '),
+    h('span', { class: 'mute' }, `Если поставщик привозит товар в один и тот же день недели ${settings.autoReceiptMinOccurrences} раза за последние ${settings.autoReceiptWindowWeeks} недель, программа запоминает расписание и в этот день за ${settings.autoReceiptLeadHours} ч до поставки сама готовит черновик приёмки с обычным количеством. Вам остаётся проверить и провести.`));
+  if (!patterns.length) return h('div', {}, intro, h('div', { class: 'card empty' }, 'Повторяющихся поставок пока не найдено.'));
+  const ST = { active: ['предлагаю приёмку', 'ok'], inactive: ['давно не было', ''], dismissed: ['выключено', 'warn'] };
+  return h('div', {}, intro, h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Товар'), h('th', {}, 'Поставщик'), h('th', {}, 'Когда'), h('th', { class: 'num' }, 'Обычно'), h('th', { class: 'num' }, 'Раз'), h('th', {}, 'Статус'), h('th', {}))),
+    h('tbody', {}, patterns.map((p) => h('tr', {},
+      h('td', {}, h('b', {}, p.name)), h('td', { 'data-l': 'Поставщик' }, p.supplier || '—'), h('td', { 'data-l': 'Когда' }, p.when),
+      h('td', { class: 'num', 'data-l': 'Обычно' }, `${p.qty} шт. по ${money(p.cost)}`), h('td', { class: 'num', 'data-l': 'Раз' }, p.occurrences),
+      h('td', {}, h('span', { class: 'tag ' + ST[p.status][1] }, ST[p.status][0])),
+      h('td', { class: 'num' }, p.status === 'dismissed'
+        ? h('button', { class: 'sm soft', onclick: () => setPattern(p.id, 'active') }, 'Включить')
+        : h('button', { class: 'sm ghost', onclick: () => setPattern(p.id, 'dismissed') }, 'Не предлагать')))))))));
+};
+async function setPattern(id, status) {
+  const r = await run(() => api('POST', '/admin/receipt-patterns/' + id, { status }));
+  if (r) { toast(status === 'active' ? 'Расписание включено' : 'Больше не предлагаю'); render(); }
+}
+WH.reorder = async () => {
+  const { items } = await api('GET', '/admin/reorder');
+  if (!items.length) return h('div', { class: 'card empty' }, 'Ничего не заканчивается: всех товаров хватит надолго.');
+  return h('div', {},
+    h('div', { class: 'card row', style: 'margin-bottom:14px' }, h('span', { class: 'mute', style: 'flex:1;min-width:200px' }, 'Расход считается по продажам за 28 дней. Количество — запас на заданное в настройках число дней.'),
+      h('button', { onclick: () => doAction({ type: 'reorder' }) }, '✦ Составить дозаказ')),
+    h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Товар'), h('th', { class: 'num' }, 'Остаток'), h('th', { class: 'num' }, 'Расход/день'), h('th', { class: 'num' }, 'Хватит, дн.'), h('th', { class: 'num' }, 'Заказать'), h('th', {}, 'Поставщик'))),
+      h('tbody', {}, items.map((i) => h('tr', {},
+        h('td', {}, h('b', {}, i.name)), h('td', { class: 'num', 'data-l': 'Остаток' }, num(i.stock)), h('td', { class: 'num', 'data-l': 'Расход/день' }, i.perDay),
+        h('td', { class: 'num', 'data-l': 'Хватит, дн.' }, i.coverDays ?? '—'),
+        h('td', { class: 'num', 'data-l': 'Заказать' }, i.scheduled ? h('span', { class: 'tag info', title: i.scheduled }, 'по расписанию') : h('b', {}, num(i.qty))),
+        h('td', { 'data-l': 'Поставщик' }, i.scheduled || i.supplier || '—'))))))));
+};
+WH.moves = async () => {
+  const { movements } = await api('GET', '/admin/movements?limit=300');
+  const R = { initial: 'начальный', receipt: 'приёмка', order: 'продажа', cancel: 'возврат', adjust: 'правка' };
+  if (!movements.length) return h('div', { class: 'card empty' }, 'Движений пока нет.');
+  return h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Когда'), h('th', {}, 'Товар'), h('th', {}, 'Что'), h('th', { class: 'num' }, 'Изменение'), h('th', { class: 'num' }, 'Стало'))),
+    h('tbody', {}, movements.map((m) => h('tr', {},
+      h('td', { 'data-l': 'Когда' }, when(m.t)), h('td', {}, h('b', {}, m.name)), h('td', { 'data-l': 'Что' }, R[m.reason] || m.reason, m.reason === 'adjust' && m.ref ? ` (${m.ref})` : ''),
+      h('td', { class: 'num ' + (m.delta > 0 ? 'up' : 'down'), 'data-l': 'Изменение' }, (m.delta > 0 ? '+' : '') + m.delta),
+      h('td', { class: 'num', 'data-l': 'Стало' }, m.stockAfter)))))));
+};
+
+// ---------- окно приёмки ----------
+let productsCache = null;
+async function loadProducts(force) {
+  if (!productsCache || force) productsCache = await api('GET', '/admin/products');
+  return productsCache;
+}
+async function openReceipt(id) {
+  const [{ products }, settings, rec] = await Promise.all([
+    loadProducts(true), api('GET', '/admin/settings'), id ? api('GET', '/admin/receipts/' + id) : null,
+  ]);
+  const { suppliers } = await api('GET', '/admin/receipts?status=posted');
+  const r = rec?.receipt || { status: 'draft', supplier: '', note: '', items: [], receivedAt: new Date().toISOString() };
+  const markup = settings.settings.markupPercent;
+  const editable = r.status === 'draft';
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const dl = h('datalist', { id: 'suppliersDl' }, suppliers.map((s) => h('option', { value: s })));
+  const supplier = h('input', { value: r.supplier, list: 'suppliersDl', placeholder: 'Например: Хлебозавод №1', disabled: !editable, maxlength: 120 });
+  const localDT = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const recv = h('input', { type: 'datetime-local', value: localDT(r.receivedAt), disabled: !editable });
+  const note = h('input', { value: r.note, maxlength: 500, disabled: !editable, placeholder: 'Необязательно' });
+  const lines = h('div', { class: 'lines' });
+  const total = h('b', {});
+  const opts = () => [h('option', { value: '' }, '— выберите товар —'), ...products.map((p) => h('option', { value: p.id }, p.nameRu + (p.active ? '' : ' (скрыт)')))];
+
+  function addLine(it = {}) {
+    const sel = h('select', { disabled: !editable }, opts()); sel.value = it.productId || '';
+    const qty = h('input', { type: 'number', min: 1, step: 1, value: it.qty ?? '', placeholder: 'шт.', disabled: !editable, inputmode: 'numeric' });
+    const cost = h('input', { type: 'number', min: 0, step: 1, value: it.cost ?? '', placeholder: '₸ за шт.', disabled: !editable, inputmode: 'numeric' });
+    const price = h('input', { type: 'number', min: 0, step: 10, value: it.newPrice ?? '', placeholder: 'не менять', disabled: !editable, inputmode: 'numeric' });
+    const hint = h('div', { class: 'hint' }); const phint = h('div', { class: 'hint' });
+    const upd = () => {
+      const p = byId.get(sel.value);
+      hint.textContent = p ? `сейчас: остаток ${p.stock}, закупка ${p.cost === null ? '—' : money(p.cost)}` : '';
+      const c = Number(cost.value);
+      const sug = c ? Math.ceil((c * (1 + markup / 100)) / 10) * 10 : null;
+      phint.replaceChildren(p ? `продажа ${money(p.price)}` : '', sug && editable ? h('a', { href: '#', style: 'margin-left:6px', onclick: (e) => { e.preventDefault(); price.value = sug; } }, `+${markup}% = ${money(sug)}`) : '');
+      if (p && c && p.price < c) phint.append(h('div', { style: 'color:var(--err)' }, 'цена продажи ниже закупки'));
+      recalc();
+    };
+    sel.onchange = () => { const p = byId.get(sel.value); if (p && !cost.value && p.cost !== null) cost.value = p.cost; upd(); };
+    for (const x of [qty, cost, price]) x.oninput = upd;
+    const row = h('div', { class: 'line' },
+      h('div', { class: 'pname' }, h('label', { class: 'f' }, 'Товар'), sel, hint),
+      h('div', {}, h('label', { class: 'f' }, 'Кол-во'), qty),
+      h('div', {}, h('label', { class: 'f' }, 'Закупка, ₸'), cost),
+      h('div', {}, h('label', { class: 'f' }, 'Новая цена'), price, phint),
+      editable ? h('button', { class: 'x', title: 'Убрать строку', onclick: () => { row.remove(); recalc(); } }, '✕') : h('span'));
+    row._get = () => ({ productId: sel.value, qty: Number(qty.value), cost: Number(cost.value), newPrice: price.value === '' ? null : Number(price.value) });
+    lines.append(row); upd();
+  }
+  function recalc() {
+    const sum = [...lines.children].reduce((a, l) => { const g = l._get(); return a + (g.qty || 0) * (g.cost || 0); }, 0);
+    total.textContent = money(sum);
+  }
+  (r.items.length ? r.items : [{}]).forEach(addLine);
+
+  const collect = () => {
+    const items = [...lines.children].map((l) => l._get()).filter((i) => i.productId);
+    if (!items.length) throw new Error('Добавьте хотя бы один товар.');
+    for (const [n, i] of items.entries()) {
+      if (!Number.isInteger(i.qty) || i.qty < 1) throw new Error(`Строка ${n + 1}: укажите количество.`);
+      if (!Number.isInteger(i.cost) || i.cost < 0) throw new Error(`Строка ${n + 1}: укажите закупочную цену.`);
+    }
+    return { supplier: supplier.value.trim(), note: note.value.trim(), receivedAt: recv.value ? new Date(recv.value).toISOString() : undefined, items };
+  };
+  const save = async (post) => {
+    let data; try { data = collect(); } catch (e) { return toast(e.message, true); }
+    if (post && !confirm('Провести приёмку? Остатки увеличатся, цены обновятся.')) return;
+    await run(async () => {
+      let saved;
+      if (r.id) saved = (await api('PUT', '/admin/receipts/' + r.id, data)).receipt;
+      else saved = (await api('POST', '/admin/receipts', data)).receipt;
+      if (post) {
+        const res = await api('POST', `/admin/receipts/${saved.id}/post`);
+        toast(`Приёмка №${res.receipt.number} проведена` + (res.newPatterns?.length ? '. Найдено новое расписание поставок!' : ''));
+      } else toast('Черновик сохранён');
+      $('dlg').close(); productsCache = null; render();
+    });
+  };
+  const title = r.id ? `Приёмка №${r.number}` : 'Новая приёмка';
+  const dlg = $('dlg');
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, title), h('span', { class: 'tag ' + RSTATUS[r.status][1] }, RSTATUS[r.status][0]), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      r.auto === 'auto' && editable ? h('div', { class: 'tip info', style: 'margin-bottom:10px' }, h('div', { class: 'dot' }), h('div', {}, h('div', { class: 't' }, '✦ Подготовлено автоматически'), h('div', { class: 'x' }, r.note))) : null,
+      r.auto === 'reorder' && editable ? h('div', { class: 'tip info', style: 'margin-bottom:10px' }, h('div', { class: 'dot' }), h('div', {}, h('div', { class: 't' }, '✦ Дозаказ составлен автоматически'), h('div', { class: 'x' }, 'Проверьте количество и закупочные цены, когда товар привезут.'))) : null,
+      dl,
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Поставщик'), supplier), h('div', {}, h('label', { class: 'f' }, 'Когда привезли'), recv)),
+      r.auto ? null : h('div', {}, h('label', { class: 'f' }, 'Примечание'), note),
+      lines,
+      editable ? h('button', { class: 'soft sm', style: 'margin-top:10px', onclick: () => addLine({}) }, '+ Строка') : null,
+      h('div', { class: 'row', style: 'margin-top:14px' }, h('span', { class: 'mute' }, 'Итого по закупке:'), total)),
+    h('div', { class: 'df' },
+      editable && r.id ? h('button', { class: 'ghost', style: 'margin-right:auto;color:var(--err)', onclick: async () => {
+        if (!confirm('Отменить приёмку? Остатки не изменятся.')) return;
+        const x = await run(() => api('POST', `/admin/receipts/${r.id}/cancel`)); if (x) { dlg.close(); toast('Приёмка отменена'); render(); }
+      } }, 'Отменить приёмку') : null,
+      editable ? h('button', { class: 'ghost', onclick: () => save(false) }, 'Сохранить черновик') : null,
+      editable ? h('button', { onclick: () => save(true) }, 'Провести') : h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Закрыть')));
+  dlg.showModal();
+}
+
+// ============================================================================
+//  Товары и цены
+// ============================================================================
+let prodState = { q: '', cat: '' };
+VIEWS.products = async () => {
+  const { products, categories } = await loadProducts(true);
+  const box = h('div', {});
+  const draw = () => {
+    const q = prodState.q.toLowerCase();
+    const list = products.filter((p) => (!q || p.nameRu.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) && (!prodState.cat || p.category === prodState.cat));
+    box.replaceChildren(list.length ? h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Товар'), h('th', { class: 'num' }, 'Цена'), h('th', { class: 'num' }, 'Закупка'), h('th', { class: 'num' }, 'Маржа'), h('th', { class: 'num' }, 'Остаток'), h('th', { class: 'num' }, 'Мин.'), h('th', { class: 'num' }, 'Продано'))),
+      h('tbody', {}, list.map((p) => {
+        const margin = p.cost !== null && p.price ? Math.round(((p.price - p.cost) / p.price) * 1000) / 10 : null;
+        return h('tr', { class: 'click', onclick: () => openProduct(p.id) },
+          h('td', {}, h('b', {}, p.nameRu), h('div', { class: 'sub' }, (CAT[p.category] || p.category) + ' · код ' + p.id), p.active ? null : h('span', { class: 'tag' }, 'скрыт')),
+          h('td', { class: 'num', 'data-l': 'Цена' }, money(p.price)),
+          h('td', { class: 'num', 'data-l': 'Закупка' }, p.cost === null ? h('span', { class: 'tag' }, 'нет') : money(p.cost)),
+          h('td', { class: 'num', 'data-l': 'Маржа' }, margin === null ? '—' : h('span', { class: margin < 0 ? 'down' : margin < 10 ? '' : 'up' }, margin + '%')),
+          h('td', { class: 'num', 'data-l': 'Остаток' }, p.stock === 0 ? h('span', { class: 'tag err' }, '0') : num(p.stock)),
+          h('td', { class: 'num', 'data-l': 'Мин.' }, p.minStock || '—'),
+          h('td', { class: 'num', 'data-l': 'Продано' }, num(p.sold)));
+      }))))) : h('div', { class: 'card empty' }, 'Ничего не найдено'));
+  };
+  draw();
+  const cat = h('select', { onchange: (e) => { prodState.cat = e.target.value; draw(); } }, h('option', { value: '' }, 'Все категории'), categories.map((c) => h('option', { value: c.id }, c.ru)));
+  cat.value = prodState.cat;
+  return h('div', {},
+    pageTop('Товары и цены', 'Цены, закупка, маржа, остатки', h('button', { class: 'ghost', onclick: openMarkup }, '✦ Цены по наценке'), h('button', { onclick: () => openProduct(null) }, '+ Товар')),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, h('input', { placeholder: 'Поиск по названию или коду', value: prodState.q, style: 'flex:1;min-width:160px', oninput: (e) => { prodState.q = e.target.value; draw(); } }), cat),
+    box);
+};
+async function openProduct(id) {
+  const [{ products, categories, icons }, settings] = await Promise.all([loadProducts(true), api('GET', '/admin/settings')]);
+  const p = id ? products.find((x) => x.id === id) : null;
+  if (id && !p) return toast('Товар не найден', true);
+  const markup = settings.settings.markupPercent;
+  const f = {
+    nameRu: h('input', { value: p?.nameRu ?? '', maxlength: 120 }),
+    nameKk: h('input', { value: p?.nameKk ?? '', maxlength: 120, placeholder: 'если пусто — как русское' }),
+    category: h('select', {}, categories.map((c) => h('option', { value: c.id }, c.ru))),
+    icon: h('select', {}, icons.map((i) => h('option', { value: i }, i))),
+    price: h('input', { type: 'number', min: 0, step: 10, value: p?.price ?? '', inputmode: 'numeric' }),
+    cost: h('input', { type: 'number', min: 0, step: 1, value: p?.cost ?? '', placeholder: 'неизвестна', inputmode: 'numeric' }),
+    stock: h('input', { type: 'number', min: 0, step: 1, value: p?.stock ?? 0, inputmode: 'numeric' }),
+    minStock: h('input', { type: 'number', min: 0, step: 1, value: p?.minStock ?? 0, inputmode: 'numeric' }),
+    active: h('input', { type: 'checkbox', checked: p ? p.active : true }),
+  };
+  f.category.value = p?.category ?? categories[0].id; f.icon.value = p?.icon ?? 'shopping_bag';
+  const info = h('div', { class: 'mute small', style: 'margin-top:6px' });
+  const updInfo = () => {
+    const pr = Number(f.price.value), c = f.cost.value === '' ? null : Number(f.cost.value);
+    info.replaceChildren();
+    if (c !== null && pr) {
+      const m = Math.round(((pr - c) / pr) * 1000) / 10;
+      const sug = Math.ceil((c * (1 + markup / 100)) / 10) * 10;
+      info.append(`Маржа ${m}%, прибыль с штуки ${money(pr - c)}. `, h('a', { href: '#', onclick: (e) => { e.preventDefault(); f.price.value = sug; updInfo(); } }, `Цена с наценкой ${markup}%: ${money(sug)}`));
+      if (pr < c) info.append(h('div', { style: 'color:var(--err)' }, 'Цена ниже закупочной: товар продаётся в убыток.'));
+    }
+  };
+  f.price.oninput = updInfo; f.cost.oninput = updInfo; updInfo();
+  const hist = h('div', {});
+  if (p) {
+    api('GET', '/admin/price-history?productId=' + p.id).then(({ history }) => {
+      if (!history.length) return;
+      const R = { initial: 'создан', manual: 'вручную', receipt: 'приёмка', markup: 'наценка' };
+      hist.replaceChildren(h('label', { class: 'f' }, 'История цены'), ...history.slice(0, 6).map((x) => h('div', { class: 'small' }, `${when(x.t)}: ${x.oldPrice === null ? '' : money(x.oldPrice) + ' → '}${money(x.newPrice)} (${R[x.reason] || x.reason})`)));
+    }).catch(() => {});
+  }
+  const dlg = $('dlg');
+  const save = async () => {
+    const body = {
+      nameRu: f.nameRu.value, category: f.category.value, icon: f.icon.value,
+      price: Number(f.price.value), stock: Number(f.stock.value), minStock: Number(f.minStock.value),
+      cost: f.cost.value === '' ? null : Number(f.cost.value), active: f.active.checked,
+    };
+    if (f.nameKk.value.trim() || p) body.nameKk = f.nameKk.value.trim() || f.nameRu.value;
+    const r = await run(() => (p ? api('PUT', '/admin/products/' + p.id, body) : api('POST', '/admin/products', body)));
+    if (r) { dlg.close(); toast(p ? 'Сохранено' : 'Товар добавлен'); productsCache = null; render(); }
+  };
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, p ? p.nameRu : 'Новый товар'), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      h('label', { class: 'f' }, 'Название (русский)'), f.nameRu,
+      h('label', { class: 'f' }, 'Название (казахский)'), f.nameKk,
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Категория'), f.category), h('div', {}, h('label', { class: 'f' }, 'Значок'), f.icon)),
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Цена продажи, ₸'), f.price), h('div', {}, h('label', { class: 'f' }, 'Закупочная цена, ₸'), f.cost)),
+      info,
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Остаток, шт.'), f.stock), h('div', {}, h('label', { class: 'f' }, 'Мин. остаток (для дозаказа)'), f.minStock)),
+      h('label', { class: 'row', style: 'margin-top:14px' }, f.active, ' Показывать в приложении (в продаже)'),
+      hist),
+    h('div', { class: 'df' },
+      p ? h('button', { class: 'ghost', style: 'margin-right:auto;color:var(--err)', onclick: async () => {
+        if (!confirm(`Удалить «${p.nameRu}» насовсем? Если нужно лишь убрать из продажи, снимите галочку «Показывать».`)) return;
+        const r = await run(() => api('DELETE', '/admin/products/' + p.id)); if (r) { dlg.close(); toast('Удалён'); productsCache = null; render(); }
+      } }, 'Удалить') : null,
+      h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Отмена'), h('button', { onclick: save }, 'Сохранить')));
+  dlg.showModal();
+}
+async function openMarkup() {
+  const settings = await api('GET', '/admin/settings');
+  const pct = h('input', { type: 'number', min: 0, max: 500, value: settings.settings.markupPercent, style: 'width:90px' });
+  const list = h('div', {});
+  let rows = [];
+  const load = async () => {
+    const r = await run(() => api('GET', '/admin/prices/markup?percent=' + Number(pct.value)));
+    if (!r) return;
+    rows = r.items.filter((i) => i.suggested !== i.price).map((i) => ({ ...i, on: i.price < i.suggested }));
+    list.replaceChildren(rows.length ? h('table', {}, h('tbody', {}, rows.map((i) => {
+      const cb = h('input', { type: 'checkbox', checked: i.on, onchange: (e) => (i.on = e.target.checked) });
+      return h('tr', {}, h('td', {}, cb), h('td', {}, i.name, h('div', { class: 'sub' }, 'закупка ' + money(i.cost))), h('td', { class: 'num' }, money(i.price), ' → ', h('b', { class: i.suggested > i.price ? 'up' : 'down' }, money(i.suggested))));
+    }))) : h('div', { class: 'empty' }, 'Все цены уже соответствуют этой наценке.'));
+  };
+  pct.oninput = () => { clearTimeout(pct._t); pct._t = setTimeout(load, 300); };
+  await load();
+  const dlg = $('dlg');
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, '✦ Цены по наценке'), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' }, h('div', { class: 'row' }, 'Наценка', pct, '%', h('span', { class: 'mute small' }, 'цена = закупка + наценка, вверх до 10 ₸. Отмечены товары, где цена сейчас ниже.')), h('div', { style: 'margin-top:10px' }, list)),
+    h('div', { class: 'df' }, h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Закрыть'), h('button', { onclick: async () => {
+      const items = rows.filter((i) => i.on).map((i) => ({ productId: i.productId, price: i.suggested }));
+      if (!items.length) return toast('Ничего не отмечено', true);
+      const r = await run(() => api('POST', '/admin/prices/apply', { items }));
+      if (r) { dlg.close(); toast(`Цены обновлены: ${items.length}`); productsCache = null; render(); }
+    } }, 'Применить отмеченные')));
+  dlg.showModal();
+}
+
+// ============================================================================
+//  Заказы
+// ============================================================================
+let orderStatus = 'ready';
+let orderKind = 'all';
+const PST = {
+  new: ['передаём партнёру', 'warn'], accepted: ['принят партнёром', 'info'], cooking: ['готовится', 'info'], on_way: ['в пути', 'info'],
+  arrived: ['привезли', 'ok'], failed: ['не ушёл партнёру', 'err'], rejected: ['партнёр отказал', 'err'],
+};
+const STAGES = ['new', 'accepted', 'cooking', 'on_way', 'arrived'];
+const pstTag = (st) => h('span', { class: 'tag ' + (PST[st] || ['', ''])[1] }, (PST[st] || [st])[0]);
+const minsLeft = (iso) => { const m = Math.round((Date.parse(iso) - Date.now()) / 60000); return m > 0 ? `≈ ${m} мин` : 'вот-вот'; };
+/** Метка «сторонний» для строки заказа: партнёр, статус доставки и когда привезут. */
+function extBadge(o) {
+  return h('div', { style: 'margin-top:4px' }, h('span', { class: 'tag ext' }, '🍔 Сторонний · ' + o.partnerName),
+    o.status === 'ready' ? pstTag(o.partnerStatus) : null,
+    o.status === 'ready' && o.partnerEta && !['arrived', 'failed', 'rejected'].includes(o.partnerStatus) ? h('span', { class: 'tag extsoft' }, 'привезут ' + minsLeft(o.partnerEta)) : null);
+}
+VIEWS.orders = async () => {
+  const { orders } = await api('GET', `/admin/orders?status=${orderStatus}&kind=${orderKind}`);
+  const code = h('input', { inputmode: 'numeric', maxlength: 6, placeholder: 'Код выдачи (6 цифр)', style: 'flex:1;min-width:140px;font-size:18px;letter-spacing:2px' });
+  // По коду: сначала находим заказ и показываем подтверждение, а не выдаём сразу.
+  const byCode = async () => {
+    const c = code.value.trim();
+    if (!/^\d{6}$/.test(c)) return toast('Код выдачи — 6 цифр', true);
+    const r = await run(() => api('GET', '/admin/orders?status=ready'));
+    if (!r) return;
+    const o = r.orders.find((x) => x.code === c);
+    if (!o) return toast('Заказ с таким кодом не найден: возможно, уже выдан или отменён', true);
+    if (o.kind === 'partner' && o.partnerStatus !== 'arrived') {
+      return toast(`Это сторонний заказ (${o.partnerName}), его ещё не привезли: ${(PST[o.partnerStatus] || [o.partnerStatus])[0]}`, true);
+    }
+    code.value = '';
+    confirmPickup(o);
+  };
+  code.addEventListener('keydown', (e) => e.key === 'Enter' && byCode());
+  const ST = { ready: 'Ждут выдачи', picked_up: 'Выданные', cancelled: 'Отменённые' };
+  const KINDS = { all: 'Все', shop: 'Магазин', partner: '🍔 Сторонние' };
+  const pickBtn = (o) => o.kind === 'partner' && o.partnerStatus !== 'arrived'
+    ? h('button', { class: 'sm soft', style: 'color:var(--ext);background:var(--extbg)', onclick: () => openPartnerOrder(o) }, 'Доставка')
+    : h('button', { class: 'sm', onclick: () => confirmPickup(o) }, 'Выдать');
+  return h('div', {},
+    pageTop('Заказы', 'Выдача по коду и история'),
+    h('div', { class: 'card row', style: 'margin-bottom:14px' }, code, h('button', { onclick: byCode }, 'Найти и выдать')),
+    h('div', { class: 'row', style: 'margin-bottom:12px' },
+      h('div', { class: 'chips' }, Object.entries(ST).map(([k, l]) => h('button', { class: 'chip' + (k === orderStatus ? ' on' : ''), onclick: () => { orderStatus = k; render(); } }, l))),
+      h('span', { class: 'sp' }),
+      h('div', { class: 'chips' }, Object.entries(KINDS).map(([k, l]) => h('button', {
+        class: 'chip' + (k === orderKind ? ' on' : ''), style: k === 'partner' && k === orderKind ? 'background:var(--ext);border-color:var(--ext)' : null,
+        onclick: () => { orderKind = k; render(); } }, l)))),
+    orders.length ? h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Код'), h('th', {}, 'Кто'), h('th', {}, 'Состав'), h('th', { class: 'num' }, 'Сумма'), h('th', {}, 'Создан'), h('th', {}))),
+      h('tbody', {}, orders.map((o) => h('tr', { class: o.kind === 'partner' ? 'ext' : null },
+        h('td', { style: 'font-size:18px;font-weight:800;letter-spacing:1px' }, o.status === 'ready' ? o.code : '—'),
+        h('td', {}, o.name || '', h('div', { class: 'sub' }, o.iin)),
+        h('td', { 'data-l': 'Состав' }, o.items.map((i) => `${i.nameRu} ×${i.qty}`).join(', '), o.kind === 'partner' ? extBadge(o) : null),
+        h('td', { class: 'num', 'data-l': 'Сумма' }, money(o.total),
+          o.kind === 'partner' ? h('div', { class: 'sub', style: 'color:var(--ext)' }, `комиссия ${money(o.commission)}`) : null),
+        h('td', { 'data-l': 'Создан' }, when(o.createdAt)),
+        h('td', { class: 'num' }, o.status === 'ready' ? h('div', { class: 'row end' },
+          pickBtn(o),
+          h('button', { class: 'sm ghost', style: 'color:var(--err)', onclick: () => confirmCancel(o) }, 'Отменить')) : null))))))) : h('div', { class: 'card empty' }, 'Заказов нет'));
+};
+
+/** Шапка заказа для окон подтверждения: код, получатель, когда оформлен. */
+function orderHead(o) {
+  return h('div', { class: 'card', style: 'background:var(--soft);border:0;margin-bottom:12px' },
+    h('div', { class: 'row' },
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { style: 'font-size:18px;font-weight:800' }, o.name || 'Без имени'),
+        h('div', { class: 'sub' }, `ИИН ${o.iin} · оформлен ${when(o.createdAt)}`)),
+      h('div', { style: 'text-align:right' },
+        h('div', { class: 'sub' }, 'код выдачи'),
+        h('div', { style: 'font-size:26px;font-weight:800;letter-spacing:3px;color:var(--accent)' }, o.code))));
+}
+
+/**
+ * Подтверждение выдачи: дежурный отмечает каждый переданный товар и то, что сверил получателя.
+ * Кнопка «Выдать» доступна только когда всё отмечено.
+ */
+function confirmPickup(o) {
+  const dlg = $('dlg');
+  const checks = [];
+  const who = h('input', { type: 'checkbox' });
+  const ok = h('button', { disabled: true }, 'Выдать');
+  const left = h('span', { class: 'mute small' });
+  const update = () => {
+    const done = checks.filter((c) => c.checked).length;
+    const ready = done === checks.length && who.checked;
+    ok.disabled = !ready;
+    left.textContent = ready ? '' : `Отмечено товаров: ${done} из ${checks.length}${who.checked ? '' : ', получатель не сверен'}`;
+  };
+  const items = o.items.map((i) => {
+    const cb = h('input', { type: 'checkbox', style: 'width:22px;height:22px' });
+    cb.onchange = update; checks.push(cb);
+    return h('label', { class: 'row', style: 'padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer' },
+      cb, h('span', { style: 'flex:1' }, i.nameRu), h('b', { style: 'font-size:17px' }, '×' + i.qty));
+  });
+  who.onchange = update;
+  ok.onclick = async () => {
+    ok.disabled = true; ok.textContent = 'Выдаю…';
+    const r = await run(() => api('POST', '/admin/orders/pickup', { id: o.id }));
+    if (r) { dlg.close(); toast(`Заказ ${o.code} выдан: ${o.name || ''}`); render(); }
+    else { ok.textContent = 'Выдать'; update(); }
+  };
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, 'Выдача заказа'), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      orderHead(o),
+      o.kind === 'partner' ? h('div', { class: 'extnote', style: 'margin-bottom:12px' }, '🍔',
+        h('div', {}, `Сторонний заказ: привёз «${o.partnerName}». Это не товар магазина, со склада ничего не списывается.`)) : null,
+      h('div', { class: 'row', style: 'margin-bottom:4px' }, h('b', {}, 'Отметьте, что передали'), h('span', { class: 'sp' }),
+        h('button', { class: 'sm soft', onclick: () => { checks.forEach((c) => (c.checked = true)); update(); } }, 'Отметить всё')),
+      items,
+      h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'mute' }, 'Сумма заказа (уже оплачен со счёта):'), h('b', {}, money(o.total))),
+      h('label', { class: 'row', style: 'margin-top:16px;padding:12px;border-radius:12px;background:var(--warnbg);cursor:pointer' },
+        who, h('span', {}, `Получатель назвал код выдачи, и это `, h('b', {}, o.name || 'владелец заказа'), ' (сверил по документу)'))),
+    h('div', { class: 'df' }, left, h('span', { class: 'sp' }), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Не выдавать'), ok));
+  update();
+  dlg.showModal();
+}
+
+const CANCEL_REASONS = ['Не пришёл за заказом', 'Попросил отменить', 'Товара нет в наличии', 'Ошибка в заказе', 'Другое'];
+
+/** Подтверждение отмены: что вернётся и кому, причина обязательна (пишется в журнал). */
+function confirmCancel(o) {
+  const dlg = $('dlg');
+  const other = h('input', { maxlength: 200, placeholder: 'Опишите причину', style: 'width:100%;margin-top:8px', hidden: true });
+  const ok = h('button', { class: 'danger', disabled: true }, 'Отменить заказ');
+  let reason = '';
+  const update = () => { ok.disabled = !reason || (reason === 'Другое' && other.value.trim().length < 3); };
+  other.oninput = update;
+  const radios = CANCEL_REASONS.map((r) => h('label', { class: 'row', style: 'padding:8px 0;cursor:pointer' },
+    h('input', { type: 'radio', name: 'cancelReason', onchange: () => { reason = r; other.hidden = r !== 'Другое'; if (!other.hidden) other.focus(); update(); } }), r));
+  ok.onclick = async () => {
+    const why = reason === 'Другое' ? other.value.trim() : reason;
+    ok.disabled = true; ok.textContent = 'Отменяю…';
+    const r = await run(() => api('POST', '/admin/orders/cancel', { id: o.id, reason: why }));
+    if (r) { dlg.close(); toast(`Заказ ${o.code} отменён, ${money(o.total)} вернулись на счёт`); render(); }
+    else { ok.textContent = 'Отменить заказ'; update(); }
+  };
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, 'Отмена заказа'), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      orderHead(o),
+      h('div', { class: 'tip critical', style: 'margin-bottom:12px' }, h('div', { class: 'dot' }), h('div', {},
+        h('div', { class: 't' }, 'Что произойдёт'),
+        h('div', { class: 'x' }, o.kind === 'partner'
+          ? `${money(o.total)} вернутся на счёт ${o.name || 'получателя'}. Это сторонний заказ «${o.partnerName}»: партнёру сообщим об отмене, но если еду уже приготовили или везут, договоритесь с ним отдельно. Код выдачи перестанет действовать. Отменить отмену будет нельзя.`
+          : `${money(o.total)} вернутся на счёт ${o.name || 'получателя'}. Товары вернутся на склад: ${o.items.map((i) => `${i.nameRu} ×${i.qty}`).join(', ')}. Код выдачи перестанет действовать. Отменить отмену будет нельзя.`))),
+      h('b', {}, 'Причина отмены'),
+      radios, other),
+    h('div', { class: 'df' }, h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Не отменять'), ok));
+  update();
+  dlg.showModal();
+}
+
+// ============================================================================
+//  Доставка: сторонние сервисы (заказы, отчёт, партнёры и меню)
+// ============================================================================
+const INTEGRATIONS = { manual: 'Вручную (дежурный звонит/пишет партнёру)', api: 'По API (автоматически)', mock: 'Демо (сам привозит, для проверки)' };
+let deliveryTab = 'board';
+let deliveryPeriod = '30d';
+VIEWS.delivery = async (arg) => {
+  if (arg && ['board', 'report', 'partners'].includes(arg)) deliveryTab = arg;
+  const tabs = [['board', 'Заказы в работе'], ['report', 'Отчёт и комиссия'], ['partners', 'Партнёры и меню']];
+  const body = await DELIVERY[deliveryTab]();
+  return h('div', {},
+    pageTop('Доставка из сторонних сервисов', 'Еда от партнёров: не товары магазина, склад не участвует. Магазин получает комиссию.'),
+    h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: k === deliveryTab ? 'on' : '', onclick: () => go('delivery', k) }, l))),
+    body);
+};
+const DELIVERY = {};
+DELIVERY.board = async () => {
+  const [{ orders }, active] = await Promise.all([api('GET', '/admin/orders?status=ready&kind=partner'), api('GET', '/admin/partner-orders')]);
+  const integ = new Map(active.orders.map((o) => [o.id, o.integration]));
+  if (!orders.length) return h('div', { class: 'card empty' }, 'Сторонних заказов в работе нет.');
+  return h('div', { class: 'board' }, orders.map((o) => {
+    const i = STAGES.indexOf(o.partnerStatus);
+    return h('div', { class: 'card ext' },
+      h('div', { class: 'row' }, h('b', { style: 'flex:1;min-width:0' }, o.partnerName), pstTag(o.partnerStatus)),
+      h('div', { class: 'stages' }, STAGES.map((st, k) => h('span', { class: i >= k ? 'on' : '' }))),
+      h('div', { class: 'row', style: 'margin-top:8px' },
+        h('div', { style: 'flex:1;min-width:0' }, h('div', { style: 'font-weight:700' }, o.name || 'Без имени'), h('div', { class: 'sub' }, `оформлен ${when(o.createdAt)}`)),
+        h('div', { style: 'font-size:22px;font-weight:800;letter-spacing:2px;color:var(--ext)' }, o.code)),
+      h('div', { class: 'small', style: 'margin-top:8px' }, o.items.map((x) => `${x.nameRu} ×${x.qty}`).join(', ')),
+      h('div', { class: 'row small mute', style: 'margin-top:6px' }, `${money(o.total)} · комиссия ${money(o.commission)}`, h('span', { class: 'sp' }),
+        o.partnerEta && !['arrived', 'failed'].includes(o.partnerStatus) ? 'привезут ' + minsLeft(o.partnerEta) : null),
+      o.partnerError ? h('div', { class: 'small', style: 'color:var(--err);margin-top:6px' }, o.partnerError) : null,
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        o.partnerStatus === 'arrived' ? h('button', { class: 'sm', onclick: () => confirmPickup(o) }, 'Выдать') : h('button', { class: 'sm', style: 'background:var(--ext)', onclick: () => openPartnerOrder(o, integ.get(o.id)) }, 'Статус доставки'),
+        h('span', { class: 'sp' }),
+        h('span', { class: 'mute small' }, INTEGRATIONS[integ.get(o.id)] ? INTEGRATIONS[integ.get(o.id)].split(' (')[0] : '')));
+  }));
+};
+/** Окно статуса доставки: следующий шаг, повтор отправки, отказ партнёра (деньги вернутся). */
+function openPartnerOrder(o, integration) {
+  const dlg = $('dlg');
+  const set = async (status, label) => {
+    if (status === 'rejected' && !confirm('Партнёр отказал? Заказ отменится, деньги вернутся солдату.')) return;
+    const r = await run(() => api('POST', `/admin/orders/${o.id}/partner-status`, { status }));
+    if (r) { dlg.close(); toast(label); render(); }
+  };
+  const i = STAGES.indexOf(o.partnerStatus);
+  const next = STAGES.slice(Math.max(1, i + 1)).map((st) => h('button', { class: st === 'arrived' ? '' : 'soft', onclick: () => set(st, `Статус: ${PST[st][0]}`) }, PST[st][0]));
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, 'Сторонний заказ · ' + o.partnerName), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      orderHead(o),
+      h('div', { class: 'row' }, h('span', { class: 'mute' }, 'Сейчас:'), pstTag(o.partnerStatus),
+        o.partnerEta ? h('span', { class: 'mute small' }, 'ожидаем к ' + when(o.partnerEta)) : null),
+      o.partnerError ? h('div', { class: 'tip critical', style: 'margin-top:10px' }, h('div', { class: 'dot' }), h('div', { class: 'x' }, o.partnerError)) : null,
+      h('div', { class: 'small', style: 'margin-top:12px' }, h('b', {}, 'Состав: '), o.items.map((x) => `${x.nameRu} ×${x.qty}`).join(', ')),
+      h('div', { class: 'small mute', style: 'margin-top:4px' }, `Сумма ${money(o.total)}: комиссия магазина ${money(o.commission)}, партнёру ${money(o.payable)}.`),
+      integration === 'api' ? h('div', { class: 'small mute', style: 'margin-top:12px' }, 'Партнёр подключён по API: статусы приходят сами. Ниже — ручная отметка, если партнёр позвонил.') : null,
+      integration === 'manual' && o.partnerStatus === 'new' ? h('div', { class: 'extnote', style: 'margin-top:12px' }, 'Партнёр без API: оформите заказ у него (звонок, мессенджер) и отметьте «принят партнёром».') : null,
+      h('div', { style: 'margin-top:14px' }, h('b', {}, 'Отметить статус'), h('div', { class: 'row', style: 'margin-top:8px' }, next))),
+    h('div', { class: 'df' },
+      h('button', { class: 'ghost', style: 'color:var(--err)', onclick: () => set('rejected', 'Заказ отменён, деньги вернулись') }, 'Партнёр отказал'),
+      h('span', { class: 'sp' }),
+      ['failed', 'new'].includes(o.partnerStatus) && integration !== 'manual' ? h('button', { class: 'soft', onclick: async () => {
+        const r = await run(() => api('POST', `/admin/orders/${o.id}/partner-send`));
+        if (r) { dlg.close(); toast(r.order && r.order.partnerStatus === 'failed' ? 'Снова не ушёл: ' + (r.order.partnerError || '') : 'Заказ отправлен партнёру', r.order && r.order.partnerStatus === 'failed'); render(); }
+      } }, 'Отправить повторно') : null,
+      h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Закрыть')));
+  dlg.showModal();
+}
+DELIVERY.report = async () => {
+  const r = await api('GET', '/admin/partner-report?period=' + deliveryPeriod);
+  const t = r.totals;
+  const periods = [['7d', '7 дней'], ['30d', '30 дней'], ['90d', '90 дней'], ['365d', 'Год']];
+  return h('div', {},
+    h('div', { class: 'chips', style: 'margin-bottom:12px' }, periods.map(([k, l]) => h('button', { class: 'chip' + (k === deliveryPeriod ? ' on' : ''), onclick: () => { deliveryPeriod = k; render(); } }, l))),
+    h('div', { class: 'card ext' }, h('div', { class: 'grid g4' },
+      extKpi('Заказов ' + r.label, num(t.orders)), extKpi('Оборот (оплатили солдаты)', money(t.gmv)),
+      extKpi('Комиссия магазина', money(t.commission)), extKpi('Партнёрам за выданные', money(t.payable)))),
+    h('div', { class: 'mute small', style: 'margin:8px 2px 14px' }, 'Комиссия — доход магазина. Партнёру причитается сумма заказа минус комиссия; за отменённые заказы ничего не причитается.'),
+    r.partners.length ? h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Партнёр'), h('th', { class: 'num' }, 'Заказов'), h('th', { class: 'num' }, 'Оборот'), h('th', { class: 'num' }, 'Комиссия'), h('th', { class: 'num' }, 'К оплате партнёру'), h('th', { class: 'num' }, 'Ещё не выдано'), h('th', { class: 'num' }, 'Отменено'))),
+      h('tbody', {}, r.partners.map((p) => h('tr', { class: 'ext' },
+        h('td', { style: 'font-weight:700' }, p.name),
+        h('td', { class: 'num', 'data-l': 'Заказов' }, num(p.orders)),
+        h('td', { class: 'num', 'data-l': 'Оборот' }, money(p.gmv)),
+        h('td', { class: 'num', 'data-l': 'Комиссия', style: 'color:var(--ext);font-weight:700' }, money(p.commission)),
+        h('td', { class: 'num', 'data-l': 'К оплате партнёру' }, money(p.payableDelivered)),
+        h('td', { class: 'num', 'data-l': 'Ещё не выдано' }, money(p.payablePending)),
+        h('td', { class: 'num', 'data-l': 'Отменено' }, num(p.cancelled)))))))) : h('div', { class: 'card empty' }, 'Сторонних заказов за период не было.'));
+};
+DELIVERY.partners = async () => {
+  const { partners, icons } = await api('GET', '/admin/partners');
+  return h('div', {},
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute' }, 'Партнёры видны на терминале, если включены и в меню есть позиции.'), h('span', { class: 'sp' }),
+      h('button', { onclick: () => openPartner(null) }, '+ Партнёр')),
+    partners.length ? partners.map((p) => h('div', { class: 'card ext', style: 'margin-bottom:14px' },
+      h('div', { class: 'row' },
+        h('h2', { style: 'margin:0' }, p.name), p.active ? h('span', { class: 'tag ok' }, 'на терминале') : h('span', { class: 'tag' }, 'выключен'),
+        h('span', { class: 'tag extsoft' }, `комиссия ${p.commissionPercent}%`), h('span', { class: 'tag' }, INTEGRATIONS[p.integration].split(' (')[0]),
+        h('span', { class: 'sp' }), h('button', { class: 'sm ghost', onclick: () => openPartner(p) }, 'Настроить')),
+      h('div', { class: 'sub' }, `${p.description || ''}${p.description ? ' · ' : ''}доставка ~${p.etaMinutes} мин${p.minOrder ? ` · от ${money(p.minOrder)}` : ''}`),
+      h('div', { class: 'tablewrap', style: 'margin-top:10px' }, h('table', { class: 'cards' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Позиция меню'), h('th', { class: 'num' }, 'Цена'), h('th', { class: 'num' }, 'Магазину'), h('th', {}, 'Код у партнёра'), h('th', {}))),
+        h('tbody', {}, p.items.map((it) => h('tr', { class: 'click', onclick: () => openItem(p, it, icons) },
+          h('td', {}, h('span', { style: 'font-weight:600' }, it.nameRu), it.active ? null : h('span', { class: 'tag', style: 'margin-left:6px' }, 'скрыта'), h('div', { class: 'sub' }, it.description)),
+          h('td', { class: 'num', 'data-l': 'Цена' }, money(it.price)),
+          h('td', { class: 'num', 'data-l': 'Магазину', style: 'color:var(--ext)' }, money(Math.round((it.price * p.commissionPercent) / 100))),
+          h('td', { 'data-l': 'Код у партнёра' }, it.extId || '—'),
+          h('td', { class: 'num' }, '›')))))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sm soft', onclick: () => openItem(p, null, icons) }, '+ Позиция меню'))))
+      : h('div', { class: 'card empty' }, 'Партнёров пока нет. Добавьте сервис доставки и его меню: оно появится на терминале.'));
+};
+const randomSecret = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
+/** Настройки партнёра: комиссия, способ подключения, ключи API (хранятся зашифрованными и обратно не показываются). */
+function openPartner(p) {
+  const dlg = $('dlg');
+  const isNew = !p;
+  const f = {
+    id: h('input', { value: p ? p.id : '', disabled: !isNew, placeholder: 'например, burger_city' }),
+    name: h('input', { value: p ? p.name : '', maxlength: 80 }),
+    description: h('input', { value: p ? p.description : '', maxlength: 300, placeholder: 'Что привозят' }),
+    commissionPercent: h('input', { type: 'number', min: 0, max: 100, step: 0.01, value: p ? p.commissionPercent : 7 }),
+    etaMinutes: h('input', { type: 'number', min: 1, max: 600, value: p ? p.etaMinutes : 60 }),
+    minOrder: h('input', { type: 'number', min: 0, value: p ? p.minOrder : 0 }),
+    deliveryNote: h('input', { value: p ? p.deliveryNote : '', maxlength: 300, placeholder: 'Куда везти, кому звонить' }),
+    integration: h('select', {}, Object.entries(INTEGRATIONS).map(([k, l]) => h('option', { value: k }, l))),
+    apiUrl: h('input', { value: p ? p.apiUrl : '', placeholder: 'https://api.partner.kz/soldiermart' }),
+    apiKey: h('input', { type: 'password', autocomplete: 'off', placeholder: p && p.hasApiKey ? 'задан (оставьте пустым, чтобы не менять)' : 'ключ, который выдал партнёр' }),
+    webhookSecret: h('input', { autocomplete: 'off', placeholder: p && p.hasWebhookSecret ? 'задан (оставьте пустым, чтобы не менять)' : 'общий секрет для подписи' }),
+  };
+  const active = h('input', { type: 'checkbox', checked: p ? p.active : true });
+  f.integration.value = p ? p.integration : 'manual';
+  const apiBox = h('div', {},
+    h('label', { class: 'f' }, 'Адрес API партнёра'), f.apiUrl,
+    h('div', { class: 'two' },
+      h('div', {}, h('label', { class: 'f' }, 'Ключ API'), f.apiKey),
+      h('div', {}, h('label', { class: 'f' }, 'Секрет подписи'), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, f.webhookSecret,
+        h('button', { class: 'sm soft', onclick: () => { f.webhookSecret.value = randomSecret(); } }, 'Создать')))),
+    h('div', { class: 'small mute', style: 'margin-top:8px;line-height:1.5' },
+      'Заказ уходит POST-запросом на ', h('code', {}, '<адрес>/orders'), ' с заголовком X-SoldierMart-Signature (HMAC-SHA256 тела по секрету). ',
+      'Статусы партнёр присылает на ', h('code', {}, location.origin + (p ? p.webhookPath : '/partner-webhook/<код>')), ' с той же подписью. Подробнее — в README.'));
+  const syncApi = () => { apiBox.hidden = f.integration.value !== 'api'; };
+  f.integration.onchange = syncApi; syncApi();
+  const save = async () => {
+    const body = {
+      name: f.name.value.trim(), description: f.description.value.trim(), deliveryNote: f.deliveryNote.value.trim(),
+      commissionPercent: Number(f.commissionPercent.value), etaMinutes: Number(f.etaMinutes.value), minOrder: Number(f.minOrder.value),
+      integration: f.integration.value, apiUrl: f.apiUrl.value.trim(), active: active.checked,
+    };
+    if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();
+    if (f.webhookSecret.value.trim()) body.webhookSecret = f.webhookSecret.value.trim();
+    if (isNew) body.id = f.id.value.trim();
+    const r = await run(() => (isNew ? api('POST', '/admin/partners', body) : api('PUT', '/admin/partners/' + p.id, body)));
+    if (r) { dlg.close(); toast(isNew ? 'Партнёр добавлен: теперь добавьте меню' : 'Сохранено'); render(); }
+  };
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, isNew ? 'Новый партнёр' : p.name), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Код'), f.id), h('div', {}, h('label', { class: 'f' }, 'Название на терминале'), f.name)),
+      h('label', { class: 'f' }, 'Описание'), f.description,
+      h('div', { class: 'two' },
+        h('div', {}, h('label', { class: 'f' }, 'Комиссия магазина, %'), f.commissionPercent),
+        h('div', {}, h('label', { class: 'f' }, 'Время доставки, мин'), f.etaMinutes)),
+      h('div', { class: 'two' },
+        h('div', {}, h('label', { class: 'f' }, 'Минимальный заказ, ₸'), f.minOrder),
+        h('div', {}, h('label', { class: 'f' }, 'Примечание для партнёра'), f.deliveryNote)),
+      h('label', { class: 'f' }, 'Как заказ попадает к партнёру'), f.integration,
+      apiBox,
+      h('label', { class: 'row', style: 'margin-top:14px;cursor:pointer' }, active, 'Показывать на терминале')),
+    h('div', { class: 'df' },
+      !isNew ? h('button', { class: 'ghost', style: 'color:var(--err)', onclick: async () => {
+        if (!confirm(`Удалить партнёра «${p.name}» и его меню? История заказов останется.`)) return;
+        const r = await run(() => api('DELETE', '/admin/partners/' + p.id)); if (r) { dlg.close(); toast('Партнёр удалён'); render(); }
+      } }, 'Удалить') : null,
+      h('span', { class: 'sp' }), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Отмена'), h('button', { onclick: save }, 'Сохранить')));
+  dlg.showModal();
+}
+function openItem(p, it, icons) {
+  const dlg = $('dlg');
+  const f = {
+    nameRu: h('input', { value: it ? it.nameRu : '', maxlength: 120 }),
+    nameKk: h('input', { value: it ? it.nameKk : '', maxlength: 120, placeholder: 'если пусто — как по-русски' }),
+    description: h('input', { value: it ? it.description : '', maxlength: 300 }),
+    price: h('input', { type: 'number', min: 1, value: it ? it.price : '' }),
+    extId: h('input', { value: it ? it.extId : '', maxlength: 100, placeholder: 'артикул в системе партнёра' }),
+    icon: h('select', {}, icons.map((i) => h('option', { value: i }, i))),
+  };
+  f.icon.value = it ? it.icon : 'fastfood';
+  const active = h('input', { type: 'checkbox', checked: it ? it.active : true });
+  const share = h('div', { class: 'small', style: 'color:var(--ext);margin-top:6px' });
+  const upd = () => { const v = Number(f.price.value) || 0; share.textContent = v ? `С каждой продажи магазину ${money(Math.round((v * p.commissionPercent) / 100))} (${p.commissionPercent}%), партнёру ${money(v - Math.round((v * p.commissionPercent) / 100))}` : ''; };
+  f.price.oninput = upd; upd();
+  const save = async () => {
+    const body = { nameRu: f.nameRu.value.trim(), description: f.description.value.trim(), price: Number(f.price.value), extId: f.extId.value.trim(), icon: f.icon.value, active: active.checked };
+    if (f.nameKk.value.trim() || it) body.nameKk = f.nameKk.value.trim() || body.nameRu;
+    const r = await run(() => (it ? api('PUT', `/admin/partners/${p.id}/items/${it.id}`, body) : api('POST', `/admin/partners/${p.id}/items`, body)));
+    if (r) { dlg.close(); toast('Меню обновлено'); render(); }
+  };
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, (it ? 'Позиция' : 'Новая позиция') + ' · ' + p.name), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Название'), f.nameRu), h('div', {}, h('label', { class: 'f' }, 'Название (каз.)'), f.nameKk)),
+      h('label', { class: 'f' }, 'Описание'), f.description,
+      h('div', { class: 'two' }, h('div', {}, h('label', { class: 'f' }, 'Цена на терминале, ₸'), f.price, share), h('div', {}, h('label', { class: 'f' }, 'Значок'), f.icon)),
+      h('label', { class: 'f' }, 'Код у партнёра'), f.extId,
+      h('label', { class: 'row', style: 'margin-top:14px;cursor:pointer' }, active, 'Показывать в меню')),
+    h('div', { class: 'df' },
+      it ? h('button', { class: 'ghost', style: 'color:var(--err)', onclick: async () => {
+        if (!confirm(`Удалить «${it.nameRu}» из меню?`)) return;
+        const r = await run(() => api('DELETE', `/admin/partners/${p.id}/items/${it.id}`)); if (r) { dlg.close(); toast('Удалено'); render(); }
+      } }, 'Удалить') : null,
+      h('span', { class: 'sp' }), h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Отмена'), h('button', { onclick: save }, 'Сохранить')));
+  dlg.showModal();
+}
+
+// ============================================================================
+//  Люди
+// ============================================================================
+let peopleQ = '';
+VIEWS.people = async () => {
+  const [{ users }, { locked }, { users: faces }] = await Promise.all([api('GET', '/admin/users?q=' + encodeURIComponent(peopleQ)), api('GET', '/admin/locked'), api('GET', '/admin/enrolled')]);
+  const faceByName = new Map(faces.map((f) => [f.name, f.templates]));
+  const q = h('input', { placeholder: 'Имя или ИИН', value: peopleQ, style: 'flex:1;min-width:160px' });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { peopleQ = q.value.trim(); render(); } });
+  return h('div', {},
+    pageTop('Люди', 'Баланс, история, блокировки, лица', h('a', { href: '/enroll', target: '_blank', rel: 'noopener' }, h('button', { class: 'ghost' }, 'Регистрация лиц'))),
+    locked.length ? h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h2', {}, `Заблокированы (${locked.length})`),
+      locked.map((l) => h('div', { class: 'row', style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
+        h('div', { style: 'flex:1' }, h('b', {}, l.iin), ' ', h('span', { class: 'tag ' + (l.reason === 'face' ? 'err' : 'warn') }, l.reason === 'face' ? 'по лицу' : 'по ПИН'), h('div', { class: 'sub' }, l.until ? 'до ' + when(l.until) : 'пока не снимет дежурный')),
+        h('button', { class: 'sm soft', onclick: async () => {
+          if (l.reason === 'face' && !confirm('Блокировка по лицу: возможна попытка кражи аккаунта. Убедитесь, что это владелец. Разблокировать?')) return;
+          const r = await run(() => api('POST', '/admin/unlock', { iin: l.iin })); if (r) { toast('Разблокирован'); render(); }
+        } }, 'Разблокировать')))) : null,
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, q, h('button', { onclick: () => { peopleQ = q.value.trim(); render(); } }, 'Найти')),
+    users.length ? h('div', { class: 'card pad0' }, h('div', { class: 'tablewrap' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Имя'), h('th', {}, 'ИИН'), h('th', { class: 'num' }, 'Баланс'), h('th', {}, 'Лицо'), h('th', {}))),
+      h('tbody', {}, users.map((u) => h('tr', {},
+        h('td', {}, h('b', {}, u.name), h('div', { class: 'sub' }, u.unit)), h('td', { 'data-l': 'ИИН' }, u.iin),
+        h('td', { class: 'num', 'data-l': 'Баланс' }, money(u.balance)),
+        h('td', { 'data-l': 'Лицо' }, faceByName.get(u.name) ? h('span', { class: 'tag ok' }, 'есть') : h('span', { class: 'tag err' }, 'нет')),
+        h('td', { class: 'num' }, h('div', { class: 'row end' }, h('button', { class: 'sm soft', onclick: () => openPerson(u) }, 'История'), h('button', { class: 'sm ghost', onclick: () => openBalance(u) }, 'Баланс'))))))))) : h('div', { class: 'card empty' }, 'Никого не найдено'));
+};
+async function openPerson(u) {
+  const [{ orders }, { ledger }] = await Promise.all([api('GET', '/admin/orders?status=all&iin=' + u.iin), api('GET', '/admin/ledger?iin=' + u.iin)]);
+  const T = { order: 'заказ', refund: 'возврат', topup: 'пополнение', debit: 'списание' };
+  const S = { ready: ['ждёт', 'warn'], picked_up: ['выдан', 'ok'], cancelled: ['отменён', 'err'] };
+  const dlg = $('dlg');
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, u.name), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' },
+      h('div', { class: 'mute' }, `${u.unit} · баланс ${money(u.balance)}`),
+      h('h2', { style: 'margin-top:16px' }, `Заказы (${orders.length})`),
+      orders.length ? orders.slice(0, 30).map((o) => h('div', { style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
+        h('div', { class: 'row' }, h('b', {}, money(o.total)), h('span', { class: 'tag ' + S[o.status][1] }, S[o.status][0]), h('span', { class: 'sp' }), h('span', { class: 'mute small' }, when(o.createdAt))),
+        h('div', { class: 'sub' }, o.items.map((i) => `${i.nameRu} ×${i.qty}`).join(', ')))) : h('div', { class: 'mute' }, 'Заказов нет'),
+      h('h2', { style: 'margin-top:16px' }, 'Движение денег'),
+      ledger.length ? ledger.slice(0, 30).map((r) => h('div', { class: 'row small', style: 'padding:4px 0;border-bottom:1px solid var(--line)' },
+        h('span', { class: 'mute' }, when(r.t)), h('span', {}, T[r.type] || r.type), h('span', { class: 'sp' }), h('b', { class: r.amount > 0 ? 'up' : 'down' }, (r.amount > 0 ? '+' : '') + fmt.format(r.amount)), h('span', { class: 'mute' }, '→ ' + money(r.balance)))) : h('div', { class: 'mute' }, 'Операций нет')),
+    h('div', { class: 'df' }, h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Закрыть')));
+  dlg.showModal();
+}
+function openBalance(u) {
+  const amount = h('input', { type: 'number', step: 100, placeholder: 'Сумма (минус — списать)', inputmode: 'numeric', style: 'width:100%' });
+  const note = h('input', { placeholder: 'Основание', maxlength: 200, style: 'width:100%' });
+  const dlg = $('dlg');
+  dlg.replaceChildren(
+    h('div', { class: 'dh' }, h('h2', { style: 'margin:0;flex:1' }, 'Баланс: ' + u.name), h('button', { class: 'close', onclick: () => dlg.close() }, '✕')),
+    h('div', { class: 'db' }, h('div', { class: 'mute' }, 'Сейчас: ' + money(u.balance)), h('label', { class: 'f' }, 'Сумма, ₸'), amount, h('label', { class: 'f' }, 'Основание'), note),
+    h('div', { class: 'df' }, h('button', { class: 'ghost', onclick: () => dlg.close() }, 'Отмена'), h('button', { onclick: async () => {
+      const a = Number(amount.value);
+      if (!Number.isInteger(a) || a === 0) return toast('Сумма: целое число, не 0', true);
+      if (!confirm(`${a > 0 ? 'Пополнить на' : 'Списать'} ${money(Math.abs(a))}?`)) return;
+      const r = await run(() => api('POST', '/admin/balance', { iin: u.iin, amount: a, note: note.value.trim() }));
+      if (r) { dlg.close(); toast('Баланс: ' + money(r.balance)); render(); }
+    } }, 'Применить')));
+  dlg.showModal();
+}
+
+// ============================================================================
+//  Настройки и «Ещё»
+// ============================================================================
+VIEWS.settings = async () => {
+  const { settings, meta, timeZone } = await api('GET', '/admin/settings');
+  const inputs = {};
+  const groups = [
+    ['Цены', ['markupPercent', 'lowMarginPercent']],
+    ['Автоприёмка по расписанию', ['autoReceiptMinOccurrences', 'autoReceiptWindowWeeks', 'autoReceiptLeadHours']],
+    ['Остатки и подсказки', ['lowCoverDays', 'targetCoverDays', 'deadStockDays']],
+  ];
+  return h('div', {},
+    pageTop('Настройки', 'Часовой пояс магазина: ' + timeZone),
+    h('div', { class: 'grid g3' }, groups.map(([title, keys]) => h('div', { class: 'card' }, h('h2', {}, title),
+      keys.map((k) => { inputs[k] = h('input', { type: 'number', min: meta[k].min, max: meta[k].max, value: settings[k], style: 'width:100%' });
+        return h('div', {}, h('label', { class: 'f' }, meta[k].label + ` (${meta[k].min}–${meta[k].max})`), inputs[k]); })))),
+    h('div', { class: 'row end', style: 'margin-top:14px' }, h('button', { onclick: async () => {
+      const body = {};
+      for (const [k, el] of Object.entries(inputs)) body[k] = Number(el.value);
+      const r = await run(() => api('PUT', '/admin/settings', body)); if (r) toast('Настройки сохранены');
+    } }, 'Сохранить')));
+};
+VIEWS.more = async () => h('div', {},
+  h('div', { class: 'grid', style: 'gap:10px' }, PAGES.filter((p) => !p.mobile && !p.mobileOnly).map((p) =>
+    h('button', { class: 'ghost', style: 'text-align:left;padding:16px;border-radius:16px;background:#fff;color:var(--fg)', onclick: () => go(p.id) }, p.ico + '  ' + p.title)),
+    h('button', { class: 'ghost', style: 'text-align:left;padding:16px;border-radius:16px;background:#fff;color:var(--fg)', onclick: openAI }, '✦  Помощник')));
+
+// ============================================================================
+//  Помощник
+// ============================================================================
+const QUICK = ['Что посоветуешь?', 'Выручка за неделю', 'Что хорошо продаётся', 'Что не идёт', 'Что заканчивается', 'Когда поставки', 'Прибыль за месяц', 'Комиссия со сторонних'];
+function openAI() { $('ai').classList.add('open'); if (!$('aiMsgs').children.length) aiBot({ reply: 'Здравствуйте! Я подскажу по продажам, складу и поставкам. Выберите вопрос или напишите свой.' }); $('aiInput').focus(); }
+$('aiBtn').onclick = () => ($('ai').classList.contains('open') ? $('ai').classList.remove('open') : openAI());
+$('aiClose').onclick = () => $('ai').classList.remove('open');
+$('aiQs').replaceChildren(...QUICK.map((q) => h('button', { class: 'soft', onclick: () => aiAsk(q) }, q)));
+function aiBot(r) {
+  const m = h('div', { class: 'msg bot' }, r.reply,
+    (r.rows || []).map((x) => h('div', { class: 'r' }, h('b', {}, x.label), x.value, x.productId ? h('a', { href: '#', style: 'margin-left:6px', onclick: (e) => { e.preventDefault(); openProduct(x.productId); } }, 'открыть') : null)),
+    (r.actions || []).length ? h('div', { class: 'row', style: 'margin-top:8px' }, r.actions.map((a) => h('button', { class: 'sm', onclick: () => doAction(a) }, a.label || 'Открыть'))) : null);
+  $('aiMsgs').append(m); m.scrollIntoView({ block: 'end' });
+}
+async function aiAsk(text) {
+  const t = text.trim(); if (!t) return;
+  $('aiMsgs').append(h('div', { class: 'msg me' }, t));
+  const wait = h('div', { class: 'msg bot mute' }, 'Думаю…'); $('aiMsgs').append(wait); wait.scrollIntoView({ block: 'end' });
+  try { const r = await api('POST', '/admin/assistant', { message: t }); wait.remove(); aiBot(r); }
+  catch (e) { wait.remove(); aiBot({ reply: e.message }); }
+}
+$('aiForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('aiInput').value; $('aiInput').value = ''; aiAsk(v); });
+
+// ============================================================================
+//  Старт
+// ============================================================================
+function fromLocation() {
+  const m = /^#\/(\w+)(?:\/(\w+))?/.exec(location.hash);
+  if (m && VIEWS[m[1]]) return [m[1], m[2] || null];
+  if (location.pathname.startsWith('/panel/catalog')) return ['products', null];
+  const seg = location.pathname.split('/')[2];
+  if (seg && VIEWS[seg]) return [seg, null];
+  return ['dashboard', null];
+}
+function boot() {
+  $('login').hidden = true; $('app').hidden = false; $('aiBtn').hidden = false;
+  buildNav();
+  const [p, a] = fromLocation();
+  go(p, a);
+}
+window.addEventListener('hashchange', () => { const [p, a] = fromLocation(); if (p !== page || a !== pageArg) { page = p; pageArg = a; render(); } });
+if (key) api('GET', '/admin/settings').then(boot, () => logout()); else showLogin();
+})();
+</script>
+</body>
+</html>

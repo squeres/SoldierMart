@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { encryptJson, decryptJson, isEncrypted } from './secret.js';
+import { recordMovement, recordPrice } from './stock.js';
 
 /**
  * Все обращения к данным. Каждая функция, меняющая деньги, остатки или счётчики,
@@ -82,11 +83,11 @@ export function createRepo(db, { secretKey = null } = {}) {
          LEFT JOIN (
            SELECT oi.product_id, sum(oi.qty) AS sold
              FROM order_items oi JOIN orders o ON o.id = oi.order_id
-            WHERE o.status <> 'cancelled' GROUP BY oi.product_id
+            WHERE o.status <> 'cancelled' AND o.kind = 'shop' GROUP BY oi.product_id
          ) s ON s.product_id = p.id
         ORDER BY p.pos`,
     );
-    return rows.map((r) => ({ ...mapProduct(r), active: r.active, sold: r.sold, updatedAt: iso(r.updated_at) }));
+    return rows.map((r) => ({ ...fullProduct(r), sold: r.sold }));
   }
 
   const PRODUCT_COLUMNS = {
@@ -97,19 +98,32 @@ export function createRepo(db, { secretKey = null } = {}) {
     icon: 'icon',
     stock: 'stock',
     active: 'active',
+    cost: 'cost',
+    minStock: 'min_stock',
   };
 
-  const fullProduct = (r) => ({ ...mapProduct(r), active: r.active, updatedAt: iso(r.updated_at) });
+  /** Товар для дежурного: с себестоимостью и порогом (в приложение покупателю они не уходят). */
+  const fullProduct = (r) => ({
+    ...mapProduct(r),
+    active: r.active,
+    cost: r.cost ?? null,
+    minStock: r.min_stock ?? 0,
+    updatedAt: iso(r.updated_at),
+  });
 
   async function createProduct(p) {
     const id = p.id ?? 'p' + crypto.randomBytes(4).toString('hex');
     try {
-      const { rows } = await db.query(
-        `INSERT INTO products (id, pos, name_ru, name_kk, category, price, icon, stock, active)
-         VALUES ($1, (SELECT coalesce(max(pos), -1) + 1 FROM products), $2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [id, p.nameRu, p.nameKk, p.category, p.price, p.icon, p.stock, p.active ?? true],
-      );
-      return fullProduct(rows[0]);
+      return await db.tx(async (t) => {
+        const { rows } = await t.query(
+          `INSERT INTO products (id, pos, name_ru, name_kk, category, price, icon, stock, active, cost, min_stock)
+           VALUES ($1, (SELECT coalesce(max(pos), -1) + 1 FROM products), $2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+          [id, p.nameRu, p.nameKk, p.category, p.price, p.icon, p.stock, p.active ?? true, p.cost ?? null, p.minStock ?? 0],
+        );
+        await recordMovement(t, { productId: id, delta: p.stock, stockAfter: p.stock, reason: 'initial' });
+        await recordPrice(t, { productId: id, oldPrice: null, newPrice: p.price, reason: 'initial' });
+        return fullProduct(rows[0]);
+      });
     } catch (e) {
       if (e?.code === '23505') throw new RepoError('product_exists');
       throw e;
@@ -126,29 +140,43 @@ export function createRepo(db, { secretKey = null } = {}) {
       sets.push(`${col} = $${vals.length}`);
     }
     if (!sets.length) throw new RepoError('nothing_to_update');
-    let rows;
     try {
-      ({ rows } = await db.query(
-        `UPDATE products SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`,
-        vals,
-      ));
+      return await db.tx(async (t) => {
+        const old = await t.query('SELECT stock, price FROM products WHERE id = $1 FOR UPDATE', [id]);
+        if (!old.rows.length) throw new RepoError('unknown_product');
+        const { rows } = await t.query(
+          `UPDATE products SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`,
+          vals,
+        );
+        const r = rows[0];
+        await recordMovement(t, {
+          productId: id,
+          delta: r.stock - old.rows[0].stock,
+          stockAfter: r.stock,
+          reason: 'adjust',
+          ref: 'правка товара',
+        });
+        await recordPrice(t, { productId: id, oldPrice: old.rows[0].price, newPrice: r.price, reason: patch.priceReason ?? 'manual' });
+        return fullProduct(r);
+      });
     } catch (e) {
       if (e?.code === '23514') throw new RepoError('invalid_value'); // нарушено ограничение базы
       throw e;
     }
-    if (!rows.length) throw new RepoError('unknown_product');
-    return fullProduct(rows[0]);
   }
 
   /** Приход или списание остатка одним атомарным запросом; в минус уйти нельзя. */
-  async function adjustStock(id, delta) {
+  async function adjustStock(id, delta, note = null) {
     try {
-      const { rows } = await db.query(
-        'UPDATE products SET stock = stock + $2, updated_at = now() WHERE id = $1 RETURNING *',
-        [id, delta],
-      );
-      if (!rows.length) throw new RepoError('unknown_product');
-      return fullProduct(rows[0]);
+      return await db.tx(async (t) => {
+        const { rows } = await t.query(
+          'UPDATE products SET stock = stock + $2, updated_at = now() WHERE id = $1 RETURNING *',
+          [id, delta],
+        );
+        if (!rows.length) throw new RepoError('unknown_product');
+        await recordMovement(t, { productId: id, delta, stockAfter: rows[0].stock, reason: 'adjust', ref: note });
+        return fullProduct(rows[0]);
+      });
     } catch (e) {
       if (e?.code === '23514') throw new RepoError('insufficient_stock');
       throw e;
@@ -178,9 +206,10 @@ export function createRepo(db, { secretKey = null } = {}) {
     let pos = 0;
     for (const p of products) {
       await x.query(
-        'INSERT INTO products (id, pos, name_ru, name_kk, category, price, icon, stock) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [p.id, pos++, p.nameRu, p.nameKk, p.category, p.price, p.icon, p.stock],
+        'INSERT INTO products (id, pos, name_ru, name_kk, category, price, icon, stock, cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [p.id, pos++, p.nameRu, p.nameKk, p.category, p.price, p.icon, p.stock, p.cost ?? null],
       );
+      await recordMovement(x, { productId: p.id, delta: p.stock, stockAfter: p.stock, reason: 'initial' });
     }
   }
 
@@ -470,6 +499,18 @@ export function createRepo(db, { secretKey = null } = {}) {
     ...(r.user_name ? { userName: r.user_name } : {}),
     ...(r.picked_up_at ? { pickedUpAt: iso(r.picked_up_at) } : {}),
     ...(r.cancelled_at ? { cancelledAt: iso(r.cancelled_at) } : {}),
+    kind: r.kind ?? 'shop',
+    ...(r.kind === 'partner'
+      ? {
+          partnerId: r.partner_id,
+          partnerName: r.partner_name,
+          partnerStatus: r.partner_status,
+          partnerEta: iso(r.partner_eta),
+          partnerError: r.partner_error ?? null,
+          commission: r.commission,
+          payable: r.payable,
+        }
+      : {}),
     items: items.get(r.id) ?? [],
   });
 
@@ -504,12 +545,12 @@ export function createRepo(db, { secretKey = null } = {}) {
   }
 
   /** Заказы для дежурного: по статусу ('all' = любые) и, по желанию, одного человека. */
-  async function listOrders({ status, iin, limit = 200 }) {
+  async function listOrders({ status, iin, kind = 'all', limit = 200 }) {
     const { rows } = await db.query(
       `SELECT o.*, u.name AS user_name FROM orders o JOIN users u ON u.iin = o.iin
-        WHERE ($1 = 'all' OR o.status = $1) AND ($2::text IS NULL OR o.iin = $2)
+        WHERE ($1 = 'all' OR o.status = $1) AND ($2::text IS NULL OR o.iin = $2) AND ($4 = 'all' OR o.kind = $4)
         ORDER BY o.seq DESC LIMIT $3`,
-      [status, iin ?? null, limit],
+      [status, iin ?? null, limit, kind],
     );
     return attachItems(db, rows);
   }
@@ -557,11 +598,12 @@ export function createRepo(db, { secretKey = null } = {}) {
           const balance = u.rows[0].balance;
           if (total > balance) throw new RepoError('insufficient_funds', { balance, total });
 
+          const orderId = crypto.randomUUID();
           for (const { p, qty } of lines) {
-            await t.query('UPDATE products SET stock = stock - $2 WHERE id = $1', [p.id, qty]);
+            const st = await t.query('UPDATE products SET stock = stock - $2 WHERE id = $1 RETURNING stock', [p.id, qty]);
+            await recordMovement(t, { productId: p.id, delta: -qty, stockAfter: st.rows[0].stock, reason: 'order', ref: orderId });
           }
           const upd = await t.query('UPDATE users SET balance = balance - $2 WHERE iin = $1 RETURNING balance', [iin, total]);
-          const orderId = crypto.randomUUID();
           const ins = await t.query(
             `INSERT INTO orders (id, iin, request_id, code, status, total)
              VALUES ($1,$2,$3,$4,'ready',$5) RETURNING *`,
@@ -570,8 +612,8 @@ export function createRepo(db, { secretKey = null } = {}) {
           let pos = 0;
           for (const { p, qty } of lines) {
             await t.query(
-              'INSERT INTO order_items (order_id, pos, product_id, name_ru, name_kk, price, qty) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-              [orderId, pos++, p.id, p.name_ru, p.name_kk, p.price, qty],
+              'INSERT INTO order_items (order_id, pos, product_id, name_ru, name_kk, price, qty, cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+              [orderId, pos++, p.id, p.name_ru, p.name_kk, p.price, qty, p.cost],
             );
           }
           await t.query(
@@ -608,6 +650,10 @@ export function createRepo(db, { secretKey = null } = {}) {
     return db.tx(async (t) => {
       const o = await findOrderRow(t, ref);
       if (o.status !== 'ready') throw new RepoError('order_not_ready', { status: o.status });
+      // Сторонний заказ можно отдать, только когда его привезли.
+      if (o.kind === 'partner' && o.partner_status !== 'arrived') {
+        throw new RepoError('partner_not_arrived', { partnerStatus: o.partner_status });
+      }
       const { rows } = await t.query(
         "UPDATE orders SET status = 'picked_up', picked_up_at = now() WHERE id = $1 RETURNING *",
         [o.id],
@@ -623,10 +669,16 @@ export function createRepo(db, { secretKey = null } = {}) {
       if (o.status !== 'ready') throw new RepoError('order_not_ready', { status: o.status });
       // Порядок блокировок тот же, что при оформлении: пользователь, затем товары по id.
       await t.query('SELECT 1 FROM users WHERE iin = $1 FOR UPDATE', [o.iin]);
-      const { rows: items } = await t.query('SELECT * FROM order_items WHERE order_id = $1 ORDER BY product_id', [o.id]);
+      // У стороннего заказа позиции — из меню партнёра, на склад магазина ничего не возвращается.
+      const { rows: items } = o.kind === 'partner'
+        ? { rows: [] }
+        : await t.query('SELECT * FROM order_items WHERE order_id = $1 ORDER BY product_id', [o.id]);
       await t.query('SELECT 1 FROM products WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE', [items.map((i) => i.product_id)]);
       for (const i of items) {
-        await t.query('UPDATE products SET stock = stock + $2 WHERE id = $1', [i.product_id, i.qty]);
+        const st = await t.query('UPDATE products SET stock = stock + $2 WHERE id = $1 RETURNING stock', [i.product_id, i.qty]);
+        if (st.rows.length) {
+          await recordMovement(t, { productId: i.product_id, delta: i.qty, stockAfter: st.rows[0].stock, reason: 'cancel', ref: o.id });
+        }
       }
       const upd = await t.query('UPDATE users SET balance = balance + $2 WHERE iin = $1 RETURNING balance', [o.iin, o.total]);
       await t.query(

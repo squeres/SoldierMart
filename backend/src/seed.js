@@ -44,7 +44,10 @@ const DEMO_USERS = [
 export async function seedDatabase(db, repo, { demoUsers = false } = {}) {
   await db.tx(async (t) => {
     const { rows } = await t.query('SELECT (SELECT count(*) FROM products)::int AS p, (SELECT count(*) FROM users)::int AS u');
-    if (rows[0].p === 0) await repo.insertProducts(t, PRODUCTS);
+    // Демо-закупочная цена (около 72% от продажной), чтобы прибыль была видна сразу.
+    // В настоящем магазине она появится из приёмок.
+    const withCost = PRODUCTS.map((p) => ({ ...p, cost: Math.round((p.price * 0.72) / 10) * 10 }));
+    if (rows[0].p === 0) await repo.insertProducts(t, withCost);
     if (demoUsers && rows[0].u === 0) {
       for (const u of DEMO_USERS) {
         const { pinSalt, pinHash } = await hashPin(u.pin);

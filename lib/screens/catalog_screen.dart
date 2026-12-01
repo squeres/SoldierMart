@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'assistant_screen.dart';
 import 'cart_screen.dart';
+import 'delivery_screen.dart';
 import 'orders_screen.dart';
 
 class CatalogScreen extends StatelessWidget {
@@ -55,6 +56,28 @@ class CatalogScreen extends StatelessWidget {
           ],
         ),
         actions: [
+          // Доставка из сторонних сервисов: отдельная оранжевая кнопка, это не товары магазина.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: Brand.delivery,
+                foregroundColor: Brand.white,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DeliveryScreen()),
+              ),
+              icon: Badge(
+                isLabelVisible: app.partnerCount > 0,
+                backgroundColor: Brand.white,
+                textColor: Brand.delivery,
+                label: Text('${app.partnerCount}'),
+                child: const Icon(Icons.delivery_dining, size: 26),
+              ),
+              label: Text(s.t('deliveryShort'), style: const TextStyle(fontSize: 16)),
+            ),
+          ),
           IconButton(
             iconSize: 30,
             tooltip: s.t('assistant'),

@@ -90,6 +90,10 @@ try {
   databaseUrl,
   dataDir,
   seedDemoUsers,
+  // Часовой пояс магазина: «сегодня» и расписания поставок считаются по нему.
+  timeZone: process.env.SHOP_TZ || 'Asia/Almaty',
+  // Внешний адрес сервера: партнёры по API получают его как адрес для статусов (callbackUrl).
+  publicUrl: process.env.PUBLIC_URL || null,
   auditPath: path.join(dataDir, 'audit.log'),
   adminKey,
   secretKey: dataKey,
@@ -126,6 +130,24 @@ if (process.env.DEV_TEST_USER === '1') {
     await app.repo.addTemplate(iin, new Array(128).fill(0), { replace: true, keep: 3 });
   }
   await app.repo.unlock(iin);
+
+  // Демо-партнёр (доставка фастфуда, сам проходит статусы) и полтора месяца демо-продаж и поставок,
+  // чтобы панель дежурного не была пустой (история — только в пустой базе).
+  if (process.env.DEV_DEMO_HISTORY !== '0') {
+    const { seedDemoHistory, seedDemoPartner } = await import('./src/demo-history.js');
+    if (await seedDemoPartner({ db: app.db, partners: app.partners })) {
+      console.log('  Добавлен демо-партнёр «Бургерная «Демо»» (сторонняя доставка, комиссия 7%).');
+    }
+    const made = await seedDemoHistory({
+      db: app.db,
+      repo: app.repo,
+      warehouse: app.warehouse,
+      auto: app.auto,
+      partners: app.partners,
+      timeZone: process.env.SHOP_TZ || 'Asia/Almaty',
+    });
+    if (made) console.log('  Добавлена демо-история продаж и поставок (хлеб по средам, вода по понедельникам).');
+  }
 }
 
 // Старые данные из db.json (версия до PostgreSQL) сами не переносятся.

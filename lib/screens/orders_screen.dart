@@ -94,19 +94,42 @@ class OrderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final partner = order.isPartner;
+    final arrived = order.partnerStatus == 'arrived';
     final (label, color, icon) = switch (order.status) {
+      OrderStatus.ready when partner && !arrived =>
+        (s.partnerStatus(order.partnerStatus), Brand.delivery, Icons.delivery_dining),
+      OrderStatus.ready when partner => (s.partnerStatus(order.partnerStatus), Brand.success, Icons.check_circle_outline),
       OrderStatus.ready => (s.t('statusReady'), cs.primary, Icons.hourglass_top),
       OrderStatus.pickedUp => (s.t('statusPickedUp'), Brand.success, Icons.check_circle),
       OrderStatus.cancelled => (s.t('statusCancelled'), cs.error, Icons.undo),
     };
+    final eta = order.partnerEta;
+    final mins = eta == null ? null : (eta.difference(DateTime.now()).inSeconds / 60).ceil();
 
     return Card(
       margin: EdgeInsets.zero,
+      shape: partner
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Brand.delivery, width: 1.5),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (partner)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: Brand.delivery, borderRadius: BorderRadius.circular(99)),
+                  child: Text('${s.t('partnerBadge')} · ${order.partnerName}',
+                      style: const TextStyle(color: Brand.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                ),
+              ),
             Row(
               children: [
                 Icon(icon, color: color, size: 22),
@@ -118,6 +141,12 @@ class OrderCard extends StatelessWidget {
                 Text(_date(order.createdAt), style: const TextStyle(fontSize: 14)),
               ],
             ),
+            if (partner && order.status == OrderStatus.ready && !arrived && mins != null && mins > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('${s.t('deliveryEta')} $mins ${s.t('min')}',
+                    style: const TextStyle(color: Brand.delivery, fontSize: 15)),
+              ),
             const SizedBox(height: 10),
             for (final it in order.items)
               Padding(
