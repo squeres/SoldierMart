@@ -150,8 +150,9 @@ export async function seedDemoHistory({ db, repo, warehouse, auto, partners = nu
       const at = zonedTime(day, 18 + Math.floor(rand() * 3), Math.floor(rand() * 60), timeZone);
       const items = new Map([[DEMO_MENU[Math.floor(rand() * DEMO_MENU.length)].id, 1 + (rand() < 0.3 ? 1 : 0)]]);
       if (rand() < 0.5) items.set('demo_burger_cola', 1);
-      const total = [...items].reduce((a, [id, q]) => a + DEMO_MENU.find((m) => m.id === id).price * q, 0);
-      if (total < DEMO_PARTNER.minOrder) items.set('demo_burger_fries', 1);
+      const sum = () => [...items].reduce((a, [id, q]) => a + DEMO_MENU.find((m) => m.id === id).price * q, 0);
+      // До минимальной суммы добираем колой (меньше минимума партнёр заказ не примет).
+      while (sum() < DEMO_PARTNER.minOrder) items.set('demo_burger_cola', (items.get('demo_burger_cola') ?? 0) + 1);
       const user = users[Math.floor(rand() * users.length)];
       const { orderId } = await partners.placeOrder(user.iin, null, DEMO_PARTNER.id, items);
       const cancelled = rand() < 0.08;
