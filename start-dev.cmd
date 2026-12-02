@@ -3,10 +3,12 @@ rem ============================================================================
 rem  SoldierMart: запуск для разработки (Windows). Сначала один раз выполните setup.cmd.
 rem
 rem  Что делает: запускает сервер (демо-режим, тестовый аккаунт, без камеры),
-rem  ждёт, пока он ответит, и открывает приложение в Chrome с виртуальной камерой.
+rem  ждёт, пока он ответит, и открывает приложение с виртуальной камерой в браузере
+rem  по умолчанию (Firefox, Edge, Chrome) на http://localhost:5000 (порт: WEB_PORT).
 rem  Тестовый вход: ИИН 900101300007, ПИН 1111.
 rem
 rem    start-dev.cmd        запуск
+rem    start-dev.cmd chrome запуск приложения через Flutter прямо в Chrome
 rem    start-dev.cmd dry    только показать, что будет запущено
 rem    start-dev.cmd server только сервер, без приложения
 rem  Порт сервера: переменная PORT (по умолчанию 8080).
@@ -77,12 +79,34 @@ if /i "%~1"=="server" (
   echo Сервер работает: http://127.0.0.1:%PORT% — панель дежурного: /panel
   exit /b 0
 )
-echo Запускаю приложение в Chrome...
+set "APP_ARGS=--dart-define=DEV_FAKE_CAMERA=true --dart-define=API_URL=http://localhost:%PORT%"
+if not defined WEB_PORT set "WEB_PORT=5000"
+
+rem По умолчанию приложение поднимается на http://localhost:WEB_PORT и открывается
+rem в браузере по умолчанию (Firefox, Edge, Chrome — любой). «chrome» — через Flutter в Chrome.
+if /i "%~1"=="chrome" goto :chrome
+if /i "%~2"=="chrome" goto :chrome
+
+echo Приложение откроется в браузере по умолчанию, адрес http://localhost:%WEB_PORT%
+echo Первая сборка идёт 1-2 минуты, вкладка откроется сама, когда приложение будет готово.
 if /i "%~1"=="dry" (
-  echo [dry] flutter run -d chrome --dart-define=DEV_FAKE_CAMERA=true --dart-define=API_URL=http://localhost:%PORT%
+  echo [dry] flutter run -d web-server --profile --web-port %WEB_PORT% %APP_ARGS%
   exit /b 0
 )
-call flutter run -d chrome --dart-define=DEV_FAKE_CAMERA=true --dart-define=API_URL=http://localhost:%PORT%
+rem Отдельный тихий процесс ждёт, пока приложение соберётся, и открывает вкладку.
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 600;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:%WEB_PORT%' | Out-Null; Start-Process 'http://localhost:%WEB_PORT%'; break } catch { Start-Sleep 1 } }"
+rem --profile: обычная сборка в JS, работает в любом браузере. Отладочный режим без Chrome
+rem зависает на загрузке, а в --release отключена виртуальная камера (так и задумано).
+call flutter run -d web-server --profile --web-port %WEB_PORT% %APP_ARGS%
+exit /b %errorlevel%
+
+:chrome
+echo Запускаю приложение в Chrome...
+if /i "%~1"=="dry" (
+  echo [dry] flutter run -d chrome %APP_ARGS%
+  exit /b 0
+)
+call flutter run -d chrome %APP_ARGS%
 exit /b %errorlevel%
 
 :fail

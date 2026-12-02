@@ -240,3 +240,10 @@ test('панель дежурного открывается по любым с�
     assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   }
 });
+
+test('корень сервера перенаправляет в панель дежурного', async () => {
+  const { base } = await start();
+  const r = await fetch(base + '/', { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), '/panel');
+});

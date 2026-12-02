@@ -964,6 +964,11 @@ export async function createApp(options = {}) {
       }
       return send(res, 200, { ok: true });
     }
+    if (m === 'GET' && p === '/') {
+      // Голый адрес сервера открывают чаще всего, отправляем сразу в панель дежурного.
+      res.writeHead(302, { Location: '/panel', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     if (m === 'GET' && p === '/enroll') {
       // Страница регистрации лица. Сама по себе безвредна: всё делают запросы /admin/* с ключом.
       res.writeHead(200, {
